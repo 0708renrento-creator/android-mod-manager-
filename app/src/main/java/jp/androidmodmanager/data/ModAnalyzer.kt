@@ -232,9 +232,10 @@ class ModAnalyzer(private val context: Context) {
                 "gameVersion" to setOf("gameversion", "amongusversion", "targetgameversion", "supportedgameversion"),
                 "loader" to setOf("loader", "modloader", "framework")
             )
-            val result = keys.mapNotNull { (output, aliases) ->
-                findJsonValue(root, aliases)?.let { output to it }
-            }.toMutableMap()
+            val result = mutableMapOf<String, String>()
+            keys.forEach { (output, aliases) ->
+                findJsonValue(root, aliases)?.let { result[output] = it }
+            }
             findJsonValue(root, setOf("id", "modid", "packageid", "guid"))
                 ?.let { result["modId"] = it }
             findJsonNode(root, setOf("dependencies"))?.let { node ->
