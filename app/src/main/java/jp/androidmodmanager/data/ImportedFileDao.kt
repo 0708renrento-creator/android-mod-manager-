@@ -22,11 +22,17 @@ interface ImportedFileDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(file: ImportedFile)
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAll(files: List<ImportedFile>)
+
     @Update
     suspend fun update(file: ImportedFile)
 
     @Delete
     suspend fun delete(file: ImportedFile)
+
+    @Delete
+    suspend fun deleteAll(files: List<ImportedFile>)
 
     @Query("SELECT * FROM mod_metadata ORDER BY analyzedAt DESC")
     fun observeMetadata(): Flow<List<ModMetadata>>
@@ -36,4 +42,37 @@ interface ImportedFileDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveMetadata(metadata: ModMetadata)
+
+    @Query("SELECT * FROM mod_profiles ORDER BY isActive DESC, updatedAt DESC")
+    fun observeProfiles(): Flow<List<ModProfile>>
+
+    @Query("SELECT * FROM mod_profiles WHERE id = :profileId LIMIT 1")
+    suspend fun findProfile(profileId: String): ModProfile?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertProfile(profile: ModProfile)
+
+    @Update
+    suspend fun updateProfile(profile: ModProfile)
+
+    @Delete
+    suspend fun deleteProfile(profile: ModProfile)
+
+    @Query("UPDATE mod_profiles SET isActive = 0")
+    suspend fun clearActiveProfiles()
+
+    @Query("UPDATE mod_profiles SET isActive = 1, updatedAt = :updatedAt WHERE id = :profileId")
+    suspend fun markProfileActive(profileId: String, updatedAt: Long)
+
+    @Query("SELECT fileId FROM profile_files WHERE profileId = :profileId ORDER BY addedAt DESC")
+    fun observeProfileFileIds(profileId: String): Flow<List<String>>
+
+    @Query("SELECT * FROM profile_files WHERE profileId = :profileId ORDER BY addedAt DESC")
+    suspend fun getProfileFiles(profileId: String): List<ProfileFile>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addProfileFile(profileFile: ProfileFile)
+
+    @Query("DELETE FROM profile_files WHERE profileId = :profileId AND fileId = :fileId")
+    suspend fun removeProfileFile(profileId: String, fileId: String)
 }
