@@ -163,6 +163,45 @@ object CompatibilityAnalyzer {
             )
         }
 
+        val identityAliasesByFileId = moduleMetadata.associate { metadata ->
+            metadata.fileId to buildSet {
+                moduleIdentity(metadata)?.let { add(it) }
+                metadata.modName?.takeIf(String::isNotBlank)?.let { add(normalizeName(it)) }
+            }
+        }
+        moduleMetadata.forEach { source ->
+            val sourceName = source.modName?.takeIf(String::isNotBlank)
+                ?: moduleIdentity(source)
+                ?: source.fileId
+            source.detectedComponents.lineSequence()
+                .map(String::trim)
+                .filter { it.startsWith(DECLARED_CONFLICT_PREFIX) }
+                .map { it.removePrefix(DECLARED_CONFLICT_PREFIX).trim() }
+                .filter(String::isNotBlank)
+                .distinctBy(::normalizeName)
+                .forEach { declaredConflict ->
+                    val conflictIdentity = normalizeName(declaredConflict)
+                    if (conflictIdentity.isNotBlank()) {
+                        moduleMetadata
+                            .filter { other ->
+                                other.fileId != source.fileId &&
+                                    conflictIdentity in identityAliasesByFileId[other.fileId].orEmpty()
+                            }
+                            .forEach { other ->
+                                val otherName = other.modName?.takeIf(String::isNotBlank)
+                                    ?: moduleIdentity(other)
+                                    ?: other.fileId
+                                issues += CompatibilityIssue(
+                                    DiagnosticLevel.BLOCKING,
+                                    "MOD同士の競合宣言",
+                                    "「" + sourceName + "」は「" + otherName + "」と同時利用できないとマニフェストで宣言しています。",
+                                    declaredConflict
+                                )
+                            }
+                    }
+                }
+        }
+
         val selectedByIdentity = moduleMetadata.mapNotNull { metadata ->
             moduleIdentity(metadata)?.let { it to metadata }
         }.groupBy({ it.first }, { it.second })
@@ -538,6 +577,7 @@ object CompatibilityAnalyzer {
         value.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
 
     private const val MAX_DEPENDENCIES = 500
+    private const val DECLARED_CONFLICT_PREFIX = "Declared conflict: "
     private val SUPPORTED_TYPES = setOf("DLL", "ZIP", "APK", "JSON", "XML", "ARCHIVE")
     // Never recommend Windows DLLs as Android dependency packages.
     private val DEPENDENCY_TYPES = setOf("ZIP", "APK", "JSON", "XML", "ARCHIVE")

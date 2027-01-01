@@ -95,6 +95,8 @@ class FileRepository(
                 dao.insert(record)
             } catch (error: Throwable) {
                 finalFile.delete()
+                val racedDuplicate = dao.findByHash(hash)
+                if (racedDuplicate != null) return@withContext racedDuplicate
                 throw error
             }
             record
@@ -248,6 +250,15 @@ class FileRepository(
             dao.findById(link.fileId) ?: error("プロファイル内のファイルが見つかりません")
         }
         require(records.size <= MAX_BACKUP_ITEMS) { "バックアップ対象が上限を超えています" }
+        val expectedTotalBytes = records.fold(0L) { total, record ->
+            require(record.sizeBytes in 0L..MAX_IMPORT_BYTES) { "バックアップ元のファイルサイズ情報が正しくありません" }
+            require(record.sha256.matches(Regex("[a-fA-F0-9]{64}"))) { "バックアップ元のハッシュ情報が正しくありません" }
+            val next = Math.addExact(total, record.sizeBytes)
+            require(next <= MAX_BACKUP_RESTORE_BYTES) {
+                "バックアップ合計が復元上限（2GB）を超えています。ファイルを減らしてから作成してください。"
+            }
+            next
+        }
 
         val manifestFiles = JSONArray()
         val archiveNames = records.map { record ->
@@ -267,27 +278,42 @@ class FileRepository(
 
         val manifest = JSONObject()
             .put("format", BACKUP_FORMAT)
-            .put("version", 1)
+            .put("version", BACKUP_VERSION)
             .put("profileName", profile.name)
             .put("createdAt", System.currentTimeMillis())
             .put("files", manifestFiles)
 
         val rawOutput = context.contentResolver.openOutputStream(destination, "w")
             ?: error("保存先ファイルを開けませんでした")
-        ZipOutputStream(BufferedOutputStream(rawOutput)).use { zip ->
-            zip.putNextEntry(ZipEntry(BACKUP_MANIFEST))
-            zip.write(manifest.toString().toByteArray(Charsets.UTF_8))
-            zip.closeEntry()
-
-            records.forEachIndexed { index, record ->
-                val source = File(record.storedPath)
-                require(source.isFile) { "バックアップ元ファイルが見つかりません" }
-                zip.putNextEntry(ZipEntry(archiveNames[index]))
-                FileInputStream(source).use { input ->
-                    input.copyTo(zip, DEFAULT_BUFFER_SIZE * 8)
-                }
+        try {
+            ZipOutputStream(BufferedOutputStream(rawOutput)).use { zip ->
+                zip.putNextEntry(ZipEntry(BACKUP_MANIFEST))
+                zip.write(manifest.toString().toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
+
+                var copiedTotalBytes = 0L
+                records.forEachIndexed { index, record ->
+                    val source = File(record.storedPath)
+                    require(source.isFile) { "バックアップ元ファイルが見つかりません" }
+                    zip.putNextEntry(ZipEntry(archiveNames[index]))
+                    FileInputStream(source).use { input ->
+                        copiedTotalBytes += VerifiedBackupCopy.copyAndVerify(
+                            input = input,
+                            output = zip,
+                            expectedSize = record.sizeBytes,
+                            expectedSha256 = record.sha256,
+                            maxBytes = expectedTotalBytes - copiedTotalBytes
+                        )
+                    }
+                    zip.closeEntry()
+                }
+                require(copiedTotalBytes == expectedTotalBytes) {
+                    "バックアップ元ファイルの合計サイズが一致しません"
+                }
             }
+        } catch (error: Throwable) {
+            runCatching { context.contentResolver.delete(destination, null, null) }
+            throw error
         }
     }
 
@@ -316,6 +342,9 @@ class FileRepository(
 
                 val manifest = JSONObject(manifestBytes.toString(Charsets.UTF_8))
                 require(manifest.optString("format") == BACKUP_FORMAT) { "このバックアップ形式には対応していません" }
+                require(manifest.optInt("version", -1) == BACKUP_VERSION) {
+                    "未対応のバックアップ版数です。新しいアプリで作成されたバックアップか確認してください。"
+                }
                 restoredProfileName = sanitizeProfileName(manifest.optString("profileName", "復元プロファイル"))
                 val items = manifest.optJSONArray("files") ?: error("バックアップ一覧がありません")
                 require(items.length() <= MAX_BACKUP_ITEMS) { "バックアップ内の項目数が上限を超えています" }
@@ -509,6 +538,7 @@ class FileRepository(
         private const val MAX_BACKUP_ITEMS = 10_000
         private const val MAX_BACKUP_MANIFEST_BYTES = 2 * 1024 * 1024
         private const val BACKUP_FORMAT = "android-mod-manager-backup"
+        private const val BACKUP_VERSION = 1
         private const val BACKUP_MANIFEST = "backup-manifest.json"
     }
 }

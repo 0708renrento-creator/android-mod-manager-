@@ -42,6 +42,10 @@ class ModAnalyzer(private val context: Context) {
             if (loader == null) loader = values["loader"]
             if (modId == null) modId = values["modId"]
             if (dependenciesJson == "[]") dependenciesJson = values["dependenciesJson"] ?: "[]"
+            values["conflicts"]?.lineSequence()
+                ?.map(String::trim)
+                ?.filter(String::isNotBlank)
+                ?.forEach { components += "Declared conflict: " + it.take(MAX_FIELD_LENGTH) }
         }
 
         when (source.fileType) {
@@ -87,7 +91,9 @@ class ModAnalyzer(private val context: Context) {
                             baseName.endsWith(".xml") -> components += "XML: $name"
                         }
 
-                        val needsMoreMetadata = modName == null || version == null || author == null || gameVersion == null || loader == null || modId == null || dependenciesJson == "[]"
+                        val needsMoreMetadata = modName == null || version == null || author == null ||
+                            gameVersion == null || loader == null || modId == null ||
+                            dependenciesJson == "[]" || components.none { it.startsWith("Declared conflict: ") }
                         val isManifest = needsMoreMetadata && baseName in JSON_MANIFEST_NAMES + XML_MANIFEST_NAMES
                         val isDllCandidate = !dllInspected && baseName.endsWith(".dll")
                         val captureLimit = when {
@@ -241,6 +247,11 @@ class ModAnalyzer(private val context: Context) {
             findJsonNode(root, setOf("dependencies"))?.let { node ->
                 result["dependenciesJson"] = serializeJsonDependencies(node)
             }
+            findJsonNode(root, setOf("conflicts", "conflictswith", "incompatiblewith", "incompatiblemods"))
+                ?.let { node ->
+                    val names = serializeJsonDependencyNames(node)
+                    if (names.isNotBlank()) result["conflicts"] = names
+                }
             result
         } catch (_: Exception) {
             emptyMap()
@@ -317,6 +328,16 @@ class ModAnalyzer(private val context: Context) {
         return result.toString()
     }
 
+    private fun serializeJsonDependencyNames(value: Any?): String {
+        val serialized = JSONArray(serializeJsonDependencies(value))
+        return buildList {
+            for (index in 0 until serialized.length()) {
+                val name = serialized.optJSONObject(index)?.optString("name")?.trim().orEmpty()
+                if (name.isNotBlank()) add(name.take(MAX_FIELD_LENGTH))
+            }
+        }.distinct().joinToString("\n")
+    }
+
     private fun findJsonValue(value: Any?, aliases: Set<String>, depth: Int = 0): String? {
         if (depth > 5) return null
         when (value) {
@@ -362,16 +383,26 @@ class ModAnalyzer(private val context: Context) {
         )
         val found = mutableMapOf<String, String>()
         val dependencies = JSONArray()
+        val conflicts = linkedSetOf<String>()
         return try {
             val parser = Xml.newPullParser()
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
             parser.setInput(ByteArrayInputStream(bytes), "UTF-8")
             var event = parser.eventType
-            while (event != XmlPullParser.END_DOCUMENT && (found.size < aliases.size || dependencies.length() < MAX_DEPENDENCIES)) {
+            while (
+                event != XmlPullParser.END_DOCUMENT &&
+                (found.size < aliases.size || dependencies.length() < MAX_DEPENDENCIES || conflicts.size < MAX_CONFLICTS)
+            ) {
                 if (event == XmlPullParser.START_TAG) {
                     val tag = parser.name.substringAfter(':').lowercase(Locale.ROOT)
-                    if (tag == "dependency" && dependencies.length() < MAX_DEPENDENCIES) {
+                    if (tag in CONFLICT_XML_TAGS && conflicts.size < MAX_CONFLICTS) {
+                        val nameAttribute = parser.getAttributeValue(null, "name")
+                            ?: parser.getAttributeValue(null, "id")
+                            ?: parser.getAttributeValue(null, "modId")
+                        val conflictName = (nameAttribute ?: parser.nextText()).trim()
+                        if (conflictName.isNotBlank()) conflicts += conflictName.take(MAX_FIELD_LENGTH)
+                    } else if (tag == "dependency" && dependencies.length() < MAX_DEPENDENCIES) {
                         val nameAttribute = parser.getAttributeValue(null, "name")
                             ?: parser.getAttributeValue(null, "id")
                             ?: parser.getAttributeValue(null, "modId")
@@ -397,6 +428,8 @@ class ModAnalyzer(private val context: Context) {
                 event = parser.next()
             }
             if (dependencies.length() > 0) found["dependenciesJson"] = dependencies.toString()
+            if (conflicts.isNotEmpty()) found["conflicts"] = conflicts.joinToString("
+")
             found
         } catch (_: Exception) {
             emptyMap()
@@ -474,6 +507,8 @@ class ModAnalyzer(private val context: Context) {
         private const val MAX_ARCHIVE_ENTRIES = 5000
         private const val MAX_FIELD_LENGTH = 500
         private const val MAX_DEPENDENCIES = 500
+        private const val MAX_CONFLICTS = 500
+        private val CONFLICT_XML_TAGS = setOf("conflict", "incompatible", "incompatiblewith")
         private val JSON_MANIFEST_NAMES = setOf("mod.json", "manifest.json", "modinfo.json", "about.json", "metadata.json", "plugin.json", "package.json")
         private val XML_MANIFEST_NAMES = setOf("mod.xml", "manifest.xml", "metadata.xml")
     }

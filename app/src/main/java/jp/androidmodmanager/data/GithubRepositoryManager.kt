@@ -55,17 +55,7 @@ class GithubRepositoryManager(
             val release = api.getLatestStableRelease(source.fullName, tokenVault.readToken())
             val changed = source.latestTag != null && release != null && release.tagName != source.latestTag
             val updated = if (release == null) {
-                source.copy(
-                    lastCheckedAt = System.currentTimeMillis(),
-                    latestReleaseId = null,
-                    latestTag = null,
-                    latestReleaseName = null,
-                    latestPublishedAt = null,
-                    latestHtmlUrl = null,
-                    latestReleaseJson = null,
-                    lastError = null,
-                    updateAvailable = false
-                )
+                GithubReleaseCachePolicy.noLatestRelease(source, System.currentTimeMillis())
             } else {
                 source.copy(
                     lastCheckedAt = System.currentTimeMillis(),
