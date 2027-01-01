@@ -420,6 +420,7 @@ class FileRepository(
             }
 
             ProfileRestoreResult(
+                profileId = restoredProfile.id,
                 profileName = restoredProfile.name,
                 restoredFiles = newRecords.size,
                 reusedFiles = reusedCount,
