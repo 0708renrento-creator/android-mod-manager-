@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <queries>
         <package android:name="com.innersloth.spacemafia" />
+        <package android:name="dev.allofus.starlight" />
     </queries>
     <application
         android:allowBackup="false"

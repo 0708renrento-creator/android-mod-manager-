@@ -40,6 +40,7 @@ import jp.androidmodmanager.data.CompatibilityState
 import jp.androidmodmanager.data.ProfileCompatibilityReport
 import jp.androidmodmanager.data.DependencyGraphStatus
 import jp.androidmodmanager.data.GameInstallStatus
+import jp.androidmodmanager.data.ModLauncherStatus
 import jp.androidmodmanager.data.GameIntegration
 import jp.androidmodmanager.data.ImportedFile
 import jp.androidmodmanager.data.ModMetadata
@@ -84,6 +85,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
     val profileFileIds by profileFileIdsFlow.collectAsState(initial = emptyList())
     var analyzingFileId by remember { mutableStateOf<String?>(null) }
     var gameStatus by remember { mutableStateOf(GameIntegration(context).checkInstalled()) }
+    var starlightStatus by remember { mutableStateOf(GameIntegration(context).checkStarlightInstalled()) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         if (uris.isNotEmpty()) scope.launch {
@@ -151,7 +153,21 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
     val launchPicker = { picker.launch(arrayOf("*/*")) }
     val launchGame = {
         if (!GameIntegration(context).launchInstalledGame()) {
-            scope.launch { snackbar.showSnackbar("Among Usを起動できませんでした。インストール状態を再確認してください。") }
+            scope.launch { snackbar.showSnackbar("通常版Among Usを起動できませんでした。インストール状態を再確認してください。") }
+        }
+    }
+    val launchStarlight = {
+        val integration = GameIntegration(context)
+        if (starlightStatus.installed) {
+            if (integration.launchStarlight()) {
+                scope.launch {
+                    snackbar.showSnackbar("Starlightを開きました。対応MODはStarlight内で選択してください。")
+                }
+            } else {
+                scope.launch { snackbar.showSnackbar("Starlightを起動できませんでした。アプリの状態を確認してください。") }
+            }
+        } else if (!integration.openStarlightStorePage()) {
+            scope.launch { snackbar.showSnackbar("Starlightの入手ページを開けませんでした。") }
         }
     }
 
@@ -217,10 +233,16 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                     Page.HOME -> HomePage(
                         files = files,
                         gameStatus = gameStatus,
+                        starlightStatus = starlightStatus,
                         onOpenFiles = { page = Page.FILES },
                         onImport = launchPicker,
-                        onRefreshGame = { gameStatus = GameIntegration(context).checkInstalled() },
-                        onLaunchGame = launchGame
+                        onRefreshGame = {
+                            val integration = GameIntegration(context)
+                            gameStatus = integration.checkInstalled()
+                            starlightStatus = integration.checkStarlightInstalled()
+                        },
+                        onLaunchGame = launchGame,
+                        onLaunchStarlight = launchStarlight
                     )
                     Page.FILES -> FilesPage(
                         files = files,
@@ -383,10 +405,12 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
 private fun HomePage(
     files: List<ImportedFile>,
     gameStatus: GameInstallStatus,
+    starlightStatus: ModLauncherStatus,
     onOpenFiles: () -> Unit,
     onImport: () -> Unit,
     onRefreshGame: () -> Unit,
-    onLaunchGame: () -> Unit
+    onLaunchGame: () -> Unit,
+    onLaunchStarlight: () -> Unit
 ) {
     val totalBytes = files.sumOf { it.sizeBytes }
     LazyColumn(
@@ -414,20 +438,21 @@ private fun HomePage(
             }
         }
         item { GameStatusCard(gameStatus, onRefreshGame, onLaunchGame) }
+        item { StarlightStatusCard(starlightStatus, onLaunchStarlight) }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF7DD6C1))
                         Spacer(Modifier.width(8.dp))
-                        Text("実装済み機能 · Phase 1〜8", fontWeight = FontWeight.Bold)
+                        Text("実装済み機能 · Phase 1〜11", fontWeight = FontWeight.Bold)
                     }
                     FeatureLine("ファイル選択・複数取り込み・書き出し")
                     FeatureLine("SHA-256による重複チェック")
                     FeatureLine("ZIPの安全な展開")
                     FeatureLine("APK / DLL / JSON / XMLの分類と解析")
                     FeatureLine("ファイル一覧・検索・削除")
-                    FeatureLine("Among Usのインストール検出・バージョン確認・起動")
+                    FeatureLine("Among UsとStarlightのインストール検出・個別起動")
                     FeatureLine("MODファイルのプラットフォーム注意表示")
                     FeatureLine("依存MOD・ローダー・ゲーム版の静的診断")
                     FeatureLine("端末内の不足依存・連鎖依存を検出")
@@ -441,8 +466,8 @@ private fun HomePage(
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF302B20)), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("ゲームへの適用について", fontWeight = FontWeight.Bold, color = Color(0xFFFFD58A))
-                    Text("このアプリはAndroid版Among Usの起動とバージョン確認を行います。PC向けDLLの注入やゲーム内部データの改変は行いません。Androidでは他アプリの専用領域へのアクセスが制限されています。", color = Color(0xFFE6D8BC), style = MaterialTheme.typography.bodySmall)
+                    Text("MODを実際に起動するための注意", fontWeight = FontWeight.Bold, color = Color(0xFFFFD58A))
+                    Text("このアプリのプロファイルは整理用で、ゲームへMODを適用しません。Android対応・利用承認済みMODはStarlight側で選択して起動してください。本アプリから任意ファイルをStarlightへ自動転送する公開連携手段は確認できていないため、ファイルの取り込みだけでゲームに適用されるわけではありません。", color = Color(0xFFE6D8BC), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -470,12 +495,46 @@ private fun GameStatusCard(status: GameInstallStatus, onRefresh: () -> Unit, onL
                 Text("パッケージ：" + GameIntegration.GAME_PACKAGE, color = muted, style = MaterialTheme.typography.bodySmall)
                 Text("バージョン：" + (status.versionName ?: "不明") + " (" + (status.versionCode ?: 0) + ")", style = MaterialTheme.typography.bodyMedium)
                 Button(onClick = onLaunch, modifier = Modifier.fillMaxWidth()) {
-                    Text("Among Usを起動")
+                    Text("通常版Among Usを起動")
                 }
             } else {
                 Text("ゲームをインストールしたあと、右上の再確認ボタンを押してください。", color = muted, style = MaterialTheme.typography.bodySmall)
             }
-            Text("ゲームの起動のみ対応。MODの注入・内部ファイルの変更は行いません。", color = Color(0xFFFFD58A), style = MaterialTheme.typography.labelSmall)
+            Text("このボタンは通常版を起動します。アプリ内プロファイルのMODは適用されません。", color = Color(0xFFFFD58A), style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun StarlightStatusCard(status: ModLauncherStatus, onLaunch: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Starlight連携", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (status.installed) "Android用MODランチャーを検出しました"
+                        else "Starlightは未インストールです",
+                        color = if (status.installed) Color(0xFF7DD6C1) else muted
+                    )
+                }
+                Icon(Icons.Default.Extension, contentDescription = null, tint = accent)
+            }
+            if (status.installed) {
+                Text(
+                    "インストール済みバージョン：" + (status.versionName ?: "不明"),
+                    color = muted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Button(onClick = onLaunch, modifier = Modifier.fillMaxWidth()) {
+                Text(if (status.installed) "Starlightを開く" else "Starlightの入手ページを開く")
+            }
+            Text(
+                "Android向けに対応・承認されたMODをStarlight内で選択してください。PC専用DLLや未承認MODがこのボタンで読み込まれるわけではありません。",
+                color = muted,
+                style = MaterialTheme.typography.labelSmall
+            )
         }
     }
 }
@@ -979,14 +1038,14 @@ private fun SettingsPage(fileCount: Int) {
         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Among Us MOD Manager")
-                Text("Version 0.10.0 · Phase 10", color = muted)
+                Text("Version 0.11.0 · Phase 11", color = muted)
                 Text("保存ファイル：" + fileCount + "件", color = muted)
                 HorizontalDivider(color = Color(0xFF2B3852))
                 Text("保存先：このアプリ専用の内部ストレージ", color = muted, style = MaterialTheme.typography.bodySmall)
                 Text("ファイルの取り込みと書き出しにはAndroid標準のファイル選択機能を使います。", color = muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Text("プロファイル・バックアップ、GitHubリリース管理、依存MODの静的診断に対応しました。ゲーム本体への適用・動作保証は行いません。", color = muted)
+        Text("プロファイル・バックアップ、GitHubリリース管理、依存関係診断、Starlightランチャー検出に対応しました。任意の取り込みファイルをゲームへ自動適用する機能は未対応です。", color = muted)
     }
 }
 
