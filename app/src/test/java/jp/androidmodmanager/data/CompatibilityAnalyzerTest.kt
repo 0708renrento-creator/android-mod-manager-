@@ -1,0 +1,72 @@
+package jp.androidmodmanager.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class CompatibilityAnalyzerTest {
+    private fun file(id: String, type: String = "JSON") = ImportedFile(
+        id = id, displayName = "$id.$type", storedPath = "/not-used", mimeType = null,
+        sizeBytes = 10, sha256 = "a".repeat(64), importedAt = 1, fileType = type
+    )
+
+    private fun metadata(
+        id: String,
+        name: String = id,
+        game: String? = "2026.1",
+        loader: String? = "TestLoader",
+        dependencies: String = "[]",
+        format: String = "JSON metadata"
+    ) = ModMetadata(
+        fileId = id, analyzedAt = 1, detectedFormat = format, modName = name,
+        version = "1.0.0", author = null, gameVersion = game, loader = loader,
+        architecture = null, managedAssembly = null, manifestPath = "manifest.json",
+        detectedComponents = "", warnings = "", modId = id, dependenciesJson = dependencies
+    )
+
+    @Test fun missingAnalysisIsUnknown() {
+        val report = CompatibilityAnalyzer.assessProfile(listOf(file("a")), emptyList(), setOf("a"), "2026.1")
+        assertEquals(CompatibilityState.UNKNOWN, report.state)
+    }
+
+    @Test fun windowsDllIsIncompatibleForAndroidRuntime() {
+        val report = CompatibilityAnalyzer.assessProfile(
+            listOf(file("a", "DLL")), listOf(metadata("a", format = "Windows PE / DLL")), setOf("a"), "2026.1"
+        )
+        assertEquals(CompatibilityState.INCOMPATIBLE, report.state)
+    }
+
+    @Test fun loaderConflictBlocksProfile() {
+        val report = CompatibilityAnalyzer.assessProfile(
+            listOf(file("a"), file("b")),
+            listOf(metadata("a", loader = "LoaderA"), metadata("b", loader = "LoaderB")),
+            setOf("a", "b"), "2026.1"
+        )
+        assertEquals(CompatibilityState.INCOMPATIBLE, report.state)
+    }
+
+    @Test fun missingRequiredDependencyBlocksProfile() {
+        val report = CompatibilityAnalyzer.assessProfile(
+            listOf(file("a")),
+            listOf(metadata("a", dependencies = """[{"name":"CoreLib","version":">=1.2.0"}]""")),
+            setOf("a"), "2026.1"
+        )
+        assertEquals(CompatibilityState.INCOMPATIBLE, report.state)
+        assertEquals(1, report.unresolvedDependencyCount)
+    }
+
+    @Test fun optionalDependencyDoesNotBlock() {
+        val report = CompatibilityAnalyzer.assessProfile(
+            listOf(file("a")),
+            listOf(metadata("a", dependencies = """[{"name":"OptionalLib","optional":true}]""")),
+            setOf("a"), "2026.1"
+        )
+        assertEquals(CompatibilityState.COMPATIBLE, report.state)
+    }
+
+    @Test fun explicitGameVersionMismatchBlocksProfile() {
+        val report = CompatibilityAnalyzer.assessProfile(
+            listOf(file("a")), listOf(metadata("a", game = "2025.9")), setOf("a"), "2026.1"
+        )
+        assertEquals(CompatibilityState.INCOMPATIBLE, report.state)
+    }
+}
