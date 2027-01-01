@@ -2,14 +2,16 @@
 
 Current source line: Phase 7 (0.7.0-phase7).
 
-## Latest verified build before Phase 7
+## Latest verified build
 - Result: **success**
-- Source commit: `2ab97ddd41524167d627ce1476dcb469ee0e425e` (Phase 6)
-- GitHub Actions run: [53155621005](https://github.com/0708renrento-creator/android-mod-manager-/actions/runs/53155621005)
-- Checks: JVM unit tests, Debug APK assembly, and artifact upload all passed.
-- APK SHA-256: `7dee8d52ad7edfd99b9488c19097d5ba9809ee2518bf2b252f4086bbad8247f3`
-- Package version: `0.6.0-phase6` (Debug build)
-- Phase 7 validation is running in GitHub Actions; this section will be updated after that run completes.
+- Source commit: `ff3da4d0a4acc53a3a8808935165a1c4e78a3f9c`
+- GitHub Actions run: [53157405763](https://github.com/0708renrento-creator/android-mod-manager-/actions/runs/53157405763)
+- Checks: all JVM unit tests, Debug APK assembly, and artifact upload passed.
+- APK artifact: `android-mod-manager-debug-apk` (artifact ID `18408956874`)
+- APK size: 17,197,362 bytes
+- APK SHA-256: `69e82cbcd031c0a78ae8683cdcea88bdb9cbe1f12be98dcae2eaa1286d1c887f`
+- Build ZIP SHA-256: `b8e346c4886ce73136f4323d7033bb3ce4f2b69b907185e69cc4a46e562ed334`
+- Package version: `0.7.0-phase7` (Debug build)
 
 ## Build configuration
 - Workflow: `.github/workflows/android-build.yml`
@@ -23,11 +25,13 @@ Current source line: Phase 7 (0.7.0-phase7).
 - Per-repository automatic release asset caching, disabled by default.
 - Only valid GitHub SHA-256-verified ZIP assets are eligible.
 - Limits: 200 MB per asset, 3 assets / 400 MB per repository run, 1 GB GitHub-import storage cap.
-- Persisted cache history avoids repeated downloads of the same source release asset. Automatic asset caching uses a separate WorkManager task with unmetered-network and storage-not-low constraints.
+- Persisted cache history avoids repeated downloads of the same source release asset.
+- Automatic asset caching uses a separate WorkManager task with unmetered-network and storage-not-low constraints.
 - Insert-if-absent import transaction prevents duplicate rows during concurrent imports.
 - Room migration v5-to-v6 adds new tables and preference while retaining all existing files, profiles, and metadata.
 
 ## Validation limitations
+- The latest source commit passed JVM unit tests, Debug APK assembly, and artifact upload.
 - Compilation and JVM unit tests do not replace physical-device testing.
 - Existing-device database migration, Android Keystore token handling, private-repository access, background scheduling, and file downloads need real-device verification.
 - Compatibility diagnostics inspect declared metadata only; a clean report is not a runtime guarantee.
