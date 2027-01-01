@@ -15,3 +15,10 @@ Current source line: Phase 2 (0.2.0-phase2).
 The current app imports and organizes files, computes SHA-256 hashes, safely extracts ZIP archives, and reads static metadata from APK, DLL/PE, JSON, and XML files. It does not execute imported binaries, install APKs, patch Among Us, or inject code into another process.
 
 A green CI build confirms that the Android project compiles. It does not replace installation and runtime testing on physical Android devices.
+
+
+## Phase 3
+- Added installed Android Among Us package check, version display, and launch action.
+- Added SAF export for managed files.
+- Added explicit compatibility notices for PC DLL vs Android game.
+- The app does not write to another app's private storage or execute/import code into the game.
