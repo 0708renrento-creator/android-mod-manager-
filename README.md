@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 3
+# Among Us MOD Manager (Android) — Phase 4
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -18,10 +18,22 @@ Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storag
 - Inspect ZIP entry names and read small, recognized JSON/XML manifest candidates without extracting or executing them.
 - Read basic APK package name, app label, and version metadata.
 - Parse common name, version, author, target game version, and loader fields from JSON/XML.
-- Persist analysis results in Room; the schema migrates from database v1 to v2.
-- Show unknown compatibility values explicitly instead of assuming a mod works
-- Detect the installed Android Among Us package, show its version, and open the game
+- Persist analysis results in Room and migrate database v1 to v2.
+- Show unknown compatibility values explicitly instead of assuming a mod works.
+
+### Game information and export (Phase 3)
+- Detect the installed Android Among Us package, show its version, and open the game.
 - Export imported files through Android's system document picker.
+- Explicitly distinguish PC DLL files from Android-compatible runtime components.
+
+### Profiles and backups (Phase 4)
+- Create and delete local MOD profiles.
+- Select a default profile inside this manager; this does not patch or activate mods in the game.
+- Attach or detach imported files from each profile.
+- Create profile backup ZIP files through Android's system save picker.
+- Restore a manager backup ZIP after validating its manifest, file paths, declared sizes, and SHA-256 hashes.
+- Reuse already imported files by hash when restoring; newly restored files are stored privately.
+- Database migration v2 to v3 preserves existing file and analysis records.
 
 ## Build
 
@@ -33,26 +45,12 @@ gradle --no-daemon :app:assembleDebug
 
 APK output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions builds and uploads this APK as `android-mod-manager-debug-apk` on push to `main`, pull request, or manual workflow dispatch.
 
-## Phase 3 limits
+## Important safety and platform limits
 
-- Game integration is limited to installed-package detection, version display, and launching the official Android app.
-- PC DLL files are identified as Windows/PC files and are not applied to the Android game.
-- Android app-private data is not accessed or modified. File export uses a user-selected destination.
+This app manages files and reads descriptive metadata only. It does not execute imported binaries, install imported APKs, patch Among Us, bypass anti-cheat, or inject code into another process. A Windows DLL is not an Android plugin; detecting a .NET assembly or CPU architecture does not prove runtime compatibility. Android restricts access to another app's private data.
 
-## Important limits
+7z/RAR extraction, real mod-loader integration, compatibility certification, automatic dependency resolution, and safe game-side activation are not implemented. Unknown files are never auto-executed. A successful CI build confirms compilation only; physical-device installation and runtime testing are still required.
 
-This app manages and reads file metadata only. It does not install imported APKs, execute DLLs, patch Among Us, bypass anti-cheat, or inject code. A Windows DLL is not an Android plugin; detecting a .NET assembly or ARM architecture does not prove runtime compatibility. Android restricts access to another app's private data. Any future game integration requires separate technical and policy verification.
+## Backup limits
 
-7z/RAR extraction, actual mod-loader integration, compatibility certification, profile switching, and backup/restore remain future work. Unknown files are never auto-executed.
-
-
-## Phase 4 — Profiles and backups
-- Create and delete local MOD profiles.
-- Select a default profile inside this manager; this does not patch or activate mods in the game.
-- Attach or detach imported files from each profile.
-- Create profile backup ZIP files through Android's system save picker.
-- Restore a manager backup ZIP after validating its manifest, file paths, declared sizes, and SHA-256 hashes.
-- Reuse already imported files by hash when restoring; newly restored files are stored privately.
-- Database migration v2 to v3 preserves the existing file and analysis records.
-
-Backup restore limits: 10,000 items, 2 MB manifest, 2 GB total extracted file data. Only backups created by this app are accepted.
+Only backups created by this app are accepted. Restore limits: 10,000 items, 2 MB manifest, and 2 GB total extracted file data.
