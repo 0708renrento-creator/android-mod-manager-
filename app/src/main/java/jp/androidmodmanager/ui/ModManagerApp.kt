@@ -36,6 +36,8 @@ import jp.androidmodmanager.data.GameInstallStatus
 import jp.androidmodmanager.data.GameIntegration
 import jp.androidmodmanager.data.ImportedFile
 import jp.androidmodmanager.data.ModMetadata
+import jp.androidmodmanager.data.ModProfile
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -56,12 +58,23 @@ fun ModManagerApp(repository: FileRepository) {
     val context = LocalContext.current
     val files by repository.observeFiles().collectAsState(initial = emptyList())
     val analyses by repository.observeMetadata().collectAsState(initial = emptyList())
+    val profiles by repository.observeProfiles().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var page by remember { mutableStateOf(Page.HOME) }
     var search by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<ImportedFile?>(null) }
     var pendingExport by remember { mutableStateOf<ImportedFile?>(null) }
+    var pendingBackupProfile by remember { mutableStateOf<ModProfile?>(null) }
+    var selectedProfileId by remember { mutableStateOf<String?>(null) }
+    val effectiveProfileId = selectedProfileId
+        ?: profiles.firstOrNull { it.isActive }?.id
+        ?: profiles.firstOrNull()?.id
+    val profileFileIdsFlow = remember(effectiveProfileId) {
+        if (effectiveProfileId == null) flowOf(emptyList<String>())
+        else repository.observeProfileFileIds(effectiveProfileId)
+    }
+    val profileFileIds by profileFileIdsFlow.collectAsState(initial = emptyList())
     var analyzingFileId by remember { mutableStateOf<String?>(null) }
     var gameStatus by remember { mutableStateOf(GameIntegration(context).checkInstalled()) }
 
@@ -97,6 +110,33 @@ fun ModManagerApp(repository: FileRepository) {
                 snackbar.showSnackbar("書き出しました：" + selected.displayName)
             } catch (error: Exception) {
                 snackbar.showSnackbar("書き出しに失敗しました：" + (error.message ?: "不明なエラー"))
+            }
+        }
+    }
+
+    val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri: Uri? ->
+        val selected = pendingBackupProfile
+        pendingBackupProfile = null
+        if (uri != null && selected != null) scope.launch {
+            try {
+                repository.backupProfileToUri(selected.id, uri)
+                snackbar.showSnackbar("バックアップを作成しました：" + selected.name)
+            } catch (error: Exception) {
+                snackbar.showSnackbar("バックアップに失敗しました：" + (error.message ?: "不明なエラー"))
+            }
+        }
+    }
+
+    val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            try {
+                val result = repository.restoreProfileBackupFromUri(uri)
+                selectedProfileId = result.profileId
+                snackbar.showSnackbar(
+                    "復元完了：新規 " + result.restoredFiles + "件 / 再利用 " + result.reusedFiles + "件"
+                )
+            } catch (error: Exception) {
+                snackbar.showSnackbar("復元に失敗しました：" + (error.message ?: "不明なエラー"))
             }
         }
     }
@@ -212,10 +252,64 @@ fun ModManagerApp(repository: FileRepository) {
                             }
                         }
                     )
-                    Page.PROFILES -> PlaceholderPage(
-                        title = "プロファイル",
-                        description = "ゲーム環境ごとのMOD構成を保存・切り替える機能を次の段階で追加します。",
-                        note = "現在はファイル管理と静的メタデータ解析に対応しています。"
+                    Page.PROFILES -> ProfilesPage(
+                        profiles = profiles,
+                        files = files,
+                        selectedProfileId = effectiveProfileId,
+                        profileFileIds = profileFileIds.toSet(),
+                        onSelect = { selectedProfileId = it },
+                        onCreate = { name ->
+                            scope.launch {
+                                try {
+                                    val created = repository.createProfile(name)
+                                    selectedProfileId = created.id
+                                    snackbar.showSnackbar("プロファイルを作成しました")
+                                } catch (error: Exception) {
+                                    snackbar.showSnackbar("作成できませんでした：" + (error.message ?: "不明なエラー"))
+                                }
+                            }
+                        },
+                        onActivate = { id ->
+                            scope.launch {
+                                try {
+                                    repository.activateProfile(id)
+                                    selectedProfileId = id
+                                    snackbar.showSnackbar("アプリ内の既定プロファイルを変更しました")
+                                } catch (error: Exception) {
+                                    snackbar.showSnackbar("変更できませんでした：" + (error.message ?: "不明なエラー"))
+                                }
+                            }
+                        },
+                        onDelete = { id ->
+                            scope.launch {
+                                try {
+                                    repository.deleteProfile(id)
+                                    if (selectedProfileId == id) selectedProfileId = null
+                                    snackbar.showSnackbar("プロファイルを削除しました")
+                                } catch (error: Exception) {
+                                    snackbar.showSnackbar("削除できませんでした：" + (error.message ?: "不明なエラー"))
+                                }
+                            }
+                        },
+                        onToggleFile = { fileId, checked ->
+                            val profileId = effectiveProfileId
+                            if (profileId != null) scope.launch {
+                                try {
+                                    if (checked) repository.addFileToProfile(profileId, fileId)
+                                    else repository.removeFileFromProfile(profileId, fileId)
+                                } catch (error: Exception) {
+                                    snackbar.showSnackbar("ファイル構成を更新できませんでした：" + (error.message ?: "不明なエラー"))
+                                }
+                            }
+                        },
+                        onBackup = {
+                            val profile = profiles.firstOrNull { it.id == effectiveProfileId }
+                            if (profile != null) {
+                                pendingBackupProfile = profile
+                                backupPicker.launch(profile.name + "_backup.zip")
+                            }
+                        },
+                        onRestore = { restorePicker.launch(arrayOf("application/zip", "application/octet-stream")) }
                     )
                     Page.SETTINGS -> SettingsPage(files.size)
                 }
@@ -543,6 +637,135 @@ private fun MetadataLine(label: String, value: String) {
 }
 
 @Composable
+private fun ProfilesPage(
+    profiles: List<ModProfile>,
+    files: List<ImportedFile>,
+    selectedProfileId: String?,
+    profileFileIds: Set<String>,
+    onSelect: (String) -> Unit,
+    onCreate: (String) -> Unit,
+    onActivate: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onToggleFile: (String, Boolean) -> Unit,
+    onBackup: () -> Unit,
+    onRestore: () -> Unit
+) {
+    var newProfileName by remember { mutableStateOf("") }
+    val selectedProfile = profiles.firstOrNull { it.id == selectedProfileId }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("MODプロファイル", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("ファイルの組み合わせをプロファイルとして保存できます。切り替えはこのアプリ内の整理状態だけに反映され、Among Us本体には適用されません。", color = muted, style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = newProfileName,
+                        onValueChange = { newProfileName = it.take(40) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("新しいプロファイル名") }
+                    )
+                    Button(
+                        onClick = {
+                            onCreate(newProfileName.trim())
+                            newProfileName = ""
+                        },
+                        enabled = newProfileName.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("プロファイルを作成") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onBackup, enabled = selectedProfile != null, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("バックアップ")
+                        }
+                        OutlinedButton(onClick = onRestore, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("復元")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (profiles.isEmpty()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
+                    Text("プロファイルはまだありません。名前を入力して作成してください。", Modifier.padding(18.dp), color = muted)
+                }
+            }
+        } else {
+            item { Text("保存済みプロファイル", fontWeight = FontWeight.Bold) }
+            items(profiles, key = { it.id }) { profile ->
+                Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(profile.name, fontWeight = FontWeight.SemiBold)
+                                Text(if (profile.isActive) "アプリ内の既定プロファイル" else "保存済み", color = muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (profile.isActive) {
+                                Text("既定", color = Color(0xFF7DD6C1), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { onSelect(profile.id) }, modifier = Modifier.weight(1f)) {
+                                Text(if (profile.id == selectedProfileId) "選択中" else "内容を見る")
+                            }
+                            if (!profile.isActive) {
+                                OutlinedButton(onClick = { onActivate(profile.id) }) { Text("既定にする") }
+                            }
+                            IconButton(onClick = { onDelete(profile.id) }) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "プロファイルを削除", tint = muted)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (selectedProfile != null) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(selectedProfile.name + " のファイル構成", fontWeight = FontWeight.Bold)
+                        Text(profileFileIds.size.toString() + "件のファイルを登録中", color = muted, style = MaterialTheme.typography.bodySmall)
+                        Text("チェックを変更すると自動保存されます。", color = muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            if (files.isEmpty()) {
+                item { Text("先にファイルを取り込んでください。", color = muted) }
+            } else {
+                items(files, key = { it.id }) { file ->
+                    Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = file.id in profileFileIds,
+                                onCheckedChange = { checked -> onToggleFile(file.id, checked) }
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(file.displayName, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(file.fileType + " · " + formatBytes(file.sizeBytes), color = muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
 private fun PlaceholderPage(title: String, description: String, note: String) {
     Column(
         Modifier.fillMaxSize().padding(22.dp),
@@ -566,14 +789,14 @@ private fun SettingsPage(fileCount: Int) {
         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Among Us MOD Manager")
-                Text("Version 0.3.0 · Phase 3", color = muted)
+                Text("Version 0.4.0 · Phase 4", color = muted)
                 Text("保存ファイル：" + fileCount + "件", color = muted)
                 HorizontalDivider(color = Color(0xFF2B3852))
                 Text("保存先：このアプリ専用の内部ストレージ", color = muted, style = MaterialTheme.typography.bodySmall)
                 Text("ファイルの取り込みと書き出しにはAndroid標準のファイル選択機能を使います。", color = muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Text("今後の追加予定：プロファイル、バックアップ・復元、互換性情報、ログ。", color = muted)
+        Text("プロファイル、バックアップ・復元に対応しました。ゲーム本体への適用は別途互換性確認が必要です。", color = muted)
     }
 }
 
