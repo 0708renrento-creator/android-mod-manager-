@@ -1,5 +1,6 @@
 package jp.androidmodmanager.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -32,5 +33,5 @@ data class ModMetadata(
     val detectedComponents: String,
     val warnings: String,
     val modId: String? = null,
-    val dependenciesJson: String = "[]"
+    @ColumnInfo(defaultValue = "'[]'") val dependenciesJson: String = "[]"
 )
