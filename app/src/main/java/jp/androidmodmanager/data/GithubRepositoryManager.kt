@@ -122,7 +122,9 @@ class GithubRepositoryManager(
                     skippedCount++
                     continue
                 }
-                val result = runCatching { importReleaseAsset(source, release, asset) }.getOrElse {
+                val result = try {
+                    importReleaseAsset(source, release, asset)
+                } catch (_: Exception) {
                     skippedCount++
                     continue
                 }
@@ -206,10 +208,24 @@ class GithubRepositoryManager(
             )
             val duplicate = dao.findByHash(verification.sha256)
             if (duplicate != null) {
-                tempFile.delete()
-                dao.upsertGithubAssetDownload(cacheRecordBase.copy(importedFileId = duplicate.id))
+                if (File(duplicate.storedPath).isFile) {
+                    tempFile.delete()
+                    dao.upsertGithubAssetDownload(cacheRecordBase.copy(importedFileId = duplicate.id))
+                    return@withContext GithubDownloadResult(
+                        duplicate,
+                        verification.verifiedAgainstGitHubDigest,
+                        verification.sha256,
+                        true
+                    )
+                }
+                check(tempFile.renameTo(finalFile)) { "不足している保存ファイルを復元できませんでした。" }
+                val repaired = duplicate.copy(storedPath = finalFile.absolutePath)
+                dao.repairImportedFileWithGithubDownload(
+                    repaired,
+                    cacheRecordBase.copy(importedFileId = duplicate.id)
+                )
                 return@withContext GithubDownloadResult(
-                    duplicate,
+                    repaired,
                     verification.verifiedAgainstGitHubDigest,
                     verification.sha256,
                     true

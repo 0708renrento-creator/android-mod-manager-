@@ -1,10 +1,10 @@
-# Among Us MOD Manager (Android) — Phase 6
+# Among Us MOD Manager (Android) — Phase 7
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
 ## Implemented
 
-### File management (Phase 1)
+### Phase 1 — File management
 - Import one or multiple files through Android's system picker.
 - Store imported files in app-private storage without broad storage permissions.
 - SHA-256 hashing and duplicate detection.
@@ -12,7 +12,7 @@ Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storag
 - ZIP extraction with path traversal protection, entry limits, and a 512 MB expanded-size limit.
 - Search, list, and delete imported files and extracted folders.
 
-### MOD metadata analysis (Phase 2)
+### Phase 2 — MOD metadata analysis
 - Inspect Windows PE headers in DLLs and identify x86, x86_64, ARM, or ARM64 machine types when possible.
 - Detect the .NET CLR metadata directory in PE files without loading the assembly.
 - Inspect ZIP entry names and read small, recognized JSON/XML manifest candidates without extracting or executing them.
@@ -21,13 +21,12 @@ Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storag
 - Persist analysis results in Room and migrate database v1 to v2.
 - Show unknown compatibility values explicitly instead of assuming a mod works.
 
-### Game information and export (Phase 3)
+### Phase 3 — Game information and export
 - Detect the installed Android Among Us package, show its version, and open the game.
 - Export imported files through Android's system document picker.
 - Explicitly distinguish PC DLL files from Android-compatible runtime components.
 
-### Profiles and backups (Phase 4)
-
+### Phase 4 — Profiles and backups
 - Create and delete local MOD profiles.
 - Select a default profile inside this manager; this does not patch or activate mods in the game.
 - Attach or detach imported files from each profile.
@@ -35,6 +34,31 @@ Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storag
 - Restore a manager backup ZIP after validating its manifest, file paths, declared sizes, and SHA-256 hashes.
 - Reuse already imported files by hash when restoring; newly restored files are stored privately.
 - Database migration v2 to v3 preserves existing file and analysis records.
+
+### Phase 5 — Compatibility diagnostics
+- Extract MOD identity and dependency declarations from recognized, bounded JSON/XML manifests.
+- Diagnose a selected profile for duplicate MOD identities, conflicting loader declarations, missing required dependencies, dependency version mismatches, and known game-version mismatches.
+- Report Compatible, Incompatible, and Unknown outcomes; optional missing dependencies are warnings.
+- Run automated JVM unit tests before APK assembly in GitHub Actions.
+
+### Phase 6 — GitHub source and release management
+- Register public and private GitHub repositories.
+- Store a user-provided fine-grained read-only token encrypted with Android Keystore.
+- Read the latest published stable release; drafts and prereleases are excluded.
+- Check registered sources at approximately six-hour intervals while a network connection is available.
+- Download release assets on user request and verify the SHA-256 digest when GitHub publishes one.
+- Clearly mark assets without a published digest as unverified; calculate and store their local SHA-256 without claiming source verification.
+- Keep downloaded release assets in app-private storage and record their source repository and release tag.
+
+### Phase 7 — Safe automatic release caching
+- Automatic caching is **OFF by default** and controlled separately for each repository.
+- Only ZIP assets with a valid GitHub-published SHA-256 digest are eligible for automatic caching.
+- Each automatic asset is limited to 200 MB; one work run is limited to 3 assets / 400 MB; GitHub-origin stored files are capped at 1 GB.
+- Asset IDs, release tags, hashes, and verification state are recorded so the same asset is not repeatedly downloaded.
+- A failed download is not marked complete, so a later scheduled run can retry it.
+- Concurrent duplicate-hash imports use an insert-if-absent transaction to avoid duplicate database rows.
+- Room database migration v5 to v6 adds the per-repository preference and release-asset download history without clearing existing data.
+- Automatic caching never executes or installs downloaded files and never applies them to Among Us.
 
 ## Build
 
@@ -44,30 +68,13 @@ Requires JDK 17, Android SDK 35, and Gradle 8.9.
 gradle --no-daemon :app:assembleDebug
 ```
 
-APK output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions builds and uploads this APK as `android-mod-manager-debug-apk` on push to `main`, pull request, or manual workflow dispatch.
-
-### Compatibility diagnostics (Phase 5)
-- Extract MOD identity and dependency declarations from recognized, bounded JSON/XML manifests.
-- Diagnose a selected profile for duplicate MOD identities, conflicting loader declarations, missing required dependencies, dependency version mismatches, and known game-version mismatches.
-- Report three outcomes: Compatible (no inspected conflicts), Incompatible (a known blocking conflict), and Unknown (insufficient evidence).
-- Treat optional missing dependencies as warnings.
-- Migrate Room database v3 to v4 while preserving existing records.
-- Run automated JVM unit tests before APK assembly in GitHub Actions.
-
-### GitHub source and release management (Phase 6)
-- Register public and private GitHub repositories.
-- Store a user-provided fine-grained read-only token encrypted with Android Keystore.
-- Read the latest published stable release; drafts and prereleases are excluded.
-- Check registered sources at approximately six-hour intervals while a network connection is available.
-- Download release assets only after a user action; verify the SHA-256 digest when GitHub publishes one.
-- Clearly mark assets without a published digest as unverified; calculate and store their local SHA-256 without claiming source verification.
-- Keep downloaded release assets in app-private storage and record their source repository and release tag.
+APK output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions runs JVM unit tests, assembles a debug APK, and uploads the APK artifact on push to `main`, pull request, or manual workflow dispatch.
 
 ## Important safety and platform limits
 
 This app manages files and reads descriptive metadata only. It does not execute imported binaries, install imported APKs, patch Among Us, bypass anti-cheat, or inject code into another process. A Windows DLL is not an Android plugin; detecting a .NET assembly or CPU architecture does not prove runtime compatibility. Android restricts access to another app's private data.
 
-7z/RAR extraction, real mod-loader integration, compatibility certification, automatic dependency downloads, automatic release-asset caching, and safe game-side activation are not implemented. Unknown files are never auto-executed. A Compatible result means no conflict was found in the inspected declarations; it does not guarantee runtime compatibility. A successful CI build confirms compilation and unit tests only; physical-device installation, migration on a real Phase 4 database, token storage, private-repository access, and runtime testing are still required.
+7z/RAR extraction, real mod-loader integration, compatibility certification, automatic dependency downloads, and safe game-side activation are not implemented. Unknown files are never auto-executed. A Compatible result means no conflict was found in the inspected declarations; it does not guarantee runtime compatibility. A successful CI build confirms compilation and unit tests only; physical-device installation, real v5 database migration on a device, token storage, private-repository access, background scheduling, and runtime behavior still require physical-device testing.
 
 ## Backup limits
 

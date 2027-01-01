@@ -126,4 +126,13 @@ interface ImportedFileDao {
         if (rowId != -1L) upsertGithubAssetDownload(download)
         return rowId
     }
+
+    @Transaction
+    suspend fun repairImportedFileWithGithubDownload(
+        file: ImportedFile,
+        download: GithubAssetDownload
+    ) {
+        update(file)
+        upsertGithubAssetDownload(download)
+    }
 }
