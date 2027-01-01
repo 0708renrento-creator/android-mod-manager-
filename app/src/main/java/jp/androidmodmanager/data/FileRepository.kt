@@ -180,6 +180,20 @@ class FileRepository(
         }
     }
 
+    suspend fun exportToUri(fileId: String, destination: Uri) = withContext(Dispatchers.IO) {
+        val record = dao.findById(fileId) ?: error("ファイルが見つかりません")
+        val source = File(record.storedPath)
+        require(source.isFile) { "保存元ファイルが見つかりません" }
+        val output = context.contentResolver.openOutputStream(destination, "w")
+            ?: error("保存先ファイルを開けませんでした")
+        FileInputStream(source).use { input ->
+            output.use { target ->
+                input.copyTo(target, DEFAULT_BUFFER_SIZE * 8)
+                target.flush()
+            }
+        }
+    }
+
     suspend fun deleteFile(fileId: String) = withContext(Dispatchers.IO) {
         val record = dao.findById(fileId) ?: return@withContext
         File(record.storedPath).delete()
