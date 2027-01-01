@@ -38,6 +38,7 @@ import jp.androidmodmanager.data.CompatibilityAnalyzer
 import jp.androidmodmanager.data.CompatibilityIssue
 import jp.androidmodmanager.data.CompatibilityState
 import jp.androidmodmanager.data.ProfileCompatibilityReport
+import jp.androidmodmanager.data.DependencyGraphStatus
 import jp.androidmodmanager.data.GameInstallStatus
 import jp.androidmodmanager.data.GameIntegration
 import jp.androidmodmanager.data.ImportedFile
