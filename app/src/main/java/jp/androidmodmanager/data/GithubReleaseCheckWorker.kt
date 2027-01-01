@@ -23,8 +23,13 @@ class GithubReleaseCheckWorker(
 
         var succeeded = 0
         sources.forEach { source ->
-            val updated = runCatching { manager.refreshRepository(source.fullName) }.getOrNull()
-            if (updated != null && updated.lastError == null) succeeded++
+            val refreshed = runCatching { manager.refreshRepository(source.fullName) }.getOrNull()
+            if (refreshed != null && refreshed.lastError == null) {
+                succeeded++
+                if (refreshed.autoCacheEnabled) {
+                    runCatching { manager.autoCacheLatestReleaseAssets(refreshed.fullName) }
+                }
+            }
         }
         return if (succeeded > 0) Result.success() else Result.retry()
     }

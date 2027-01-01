@@ -28,6 +28,11 @@ class GithubRepositoryManager(
     fun cachedRelease(source: GithubSource): GithubRelease? =
         source.latestReleaseJson?.let(GithubReleaseParser::parse)
 
+    suspend fun setAutoCacheEnabled(fullName: String, enabled: Boolean) = withContext(Dispatchers.IO) {
+        val source = dao.findGithubSource(fullName) ?: error("登録済みリポジトリが見つかりません。")
+        dao.updateGithubSource(source.copy(autoCacheEnabled = enabled))
+    }
+
     suspend fun addRepository(fullName: String): GithubSource = withContext(Dispatchers.IO) {
         val parts = GithubRepositoryName.parse(fullName)
             ?: error("owner/repository の形式で入力してください。")
@@ -86,6 +91,57 @@ class GithubRepositoryManager(
         }
     }
 
+    suspend fun autoCacheLatestReleaseAssets(fullName: String): GithubAutoCacheResult =
+        withContext(Dispatchers.IO) {
+            val source = dao.findGithubSource(fullName)
+                ?: error("登録済みリポジトリが見つかりません。")
+            if (!source.autoCacheEnabled) return@withContext GithubAutoCacheResult()
+            val release = cachedRelease(source)
+                ?: return@withContext GithubAutoCacheResult()
+            var downloadedCount = 0
+            var duplicateCount = 0
+            var skippedCount = 0
+            var bytesThisRun = 0L
+            var totalCachedBytes = dao.getGithubImportedBytes()
+
+            for (asset in release.assets) {
+                if (!GithubAutoCachePolicy.isEligible(asset)) {
+                    skippedCount++
+                    continue
+                }
+                if (dao.findGithubAssetDownload(source.fullName, release.tagName, asset.id) != null) {
+                    continue
+                }
+                if (!GithubAutoCachePolicy.canDownload(
+                        asset,
+                        downloadedCount + duplicateCount,
+                        bytesThisRun,
+                        totalCachedBytes
+                    )
+                ) {
+                    skippedCount++
+                    continue
+                }
+                val result = runCatching { importReleaseAsset(source, release, asset) }.getOrElse {
+                    skippedCount++
+                    continue
+                }
+                if (result.wasDuplicate) {
+                    duplicateCount++
+                } else {
+                    downloadedCount++
+                    bytesThisRun += asset.sizeBytes
+                    totalCachedBytes = dao.getGithubImportedBytes()
+                }
+            }
+            GithubAutoCacheResult(
+                downloadedCount = downloadedCount,
+                duplicateCount = duplicateCount,
+                skippedCount = skippedCount,
+                downloadedBytes = bytesThisRun
+            )
+        }
+
     suspend fun acknowledgeUpdate(fullName: String) = withContext(Dispatchers.IO) {
         val source = dao.findGithubSource(fullName) ?: return@withContext
         dao.updateGithubSource(source.copy(updateAvailable = false))
@@ -104,11 +160,25 @@ class GithubRepositoryManager(
         require(asset.sizeBytes in 1L..MAX_ASSET_BYTES) {
             "配布ファイルが空か、サイズ上限（1GB）を超えています。"
         }
+
+        val cached = dao.findGithubAssetDownload(source.fullName, release.tagName, asset.id)
+        if (cached != null) {
+            val cachedFile = dao.findById(cached.importedFileId)
+            if (cachedFile != null && File(cachedFile.storedPath).isFile) {
+                return@withContext GithubDownloadResult(
+                    cachedFile,
+                    cached.integrityVerified,
+                    cached.sha256,
+                    true
+                )
+            }
+        }
+
         val importDir = File(context.filesDir, "imports").apply {
             check(mkdirs() || isDirectory) { "保存先フォルダーを作成できません。" }
         }
         val id = UUID.randomUUID().toString()
-        val safeName = asset.name.replace(Regex("[\\\\p{Cntrl}/\\\\\\\\]"), "_")
+        val safeName = asset.name.replace(Regex("[\\p{Cntrl}/\\\\]"), "_")
             .trim().take(180).ifBlank { "github_asset" }
         val extension = safeName.substringAfterLast('.', "").lowercase()
             .takeIf { it.matches(Regex("[a-z0-9]{1,12}")) }
@@ -123,9 +193,21 @@ class GithubRepositoryManager(
                 token = tokenVault.readToken(),
                 destination = tempFile
             )
+            val cacheRecordBase = GithubAssetDownload(
+                sourceRepository = source.fullName,
+                releaseTag = release.tagName,
+                assetId = asset.id,
+                assetName = safeName,
+                sizeBytes = asset.sizeBytes,
+                sha256 = verification.sha256,
+                integrityVerified = verification.verifiedAgainstGitHubDigest,
+                importedFileId = id,
+                downloadedAt = System.currentTimeMillis()
+            )
             val duplicate = dao.findByHash(verification.sha256)
             if (duplicate != null) {
                 tempFile.delete()
+                dao.upsertGithubAssetDownload(cacheRecordBase.copy(importedFileId = duplicate.id))
                 return@withContext GithubDownloadResult(
                     duplicate,
                     verification.verifiedAgainstGitHubDigest,
@@ -157,11 +239,18 @@ class GithubRepositoryManager(
                 sourceReleaseTag = release.tagName,
                 integrityVerified = verification.verifiedAgainstGitHubDigest
             )
-            try {
-                dao.insert(record)
-            } catch (error: Throwable) {
+            val inserted = dao.insertImportedFileWithGithubDownload(record, cacheRecordBase)
+            if (inserted == -1L) {
                 finalFile.delete()
-                throw error
+                val raceDuplicate = dao.findByHash(verification.sha256)
+                    ?: error("重複ファイルの登録状態を確認できませんでした。")
+                dao.upsertGithubAssetDownload(cacheRecordBase.copy(importedFileId = raceDuplicate.id))
+                return@withContext GithubDownloadResult(
+                    raceDuplicate,
+                    verification.verifiedAgainstGitHubDigest,
+                    verification.sha256,
+                    true
+                )
             }
             GithubDownloadResult(record, verification.verifiedAgainstGitHubDigest, verification.sha256, false)
         } catch (error: Throwable) {

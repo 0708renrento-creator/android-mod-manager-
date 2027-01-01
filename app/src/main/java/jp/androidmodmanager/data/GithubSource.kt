@@ -1,4 +1,5 @@
 package jp.androidmodmanager.data
+
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
@@ -18,5 +19,6 @@ data class GithubSource(
     val latestHtmlUrl: String? = null,
     val latestReleaseJson: String? = null,
     @ColumnInfo(defaultValue = "0") val updateAvailable: Boolean = false,
-    val lastError: String? = null
+    val lastError: String? = null,
+    @ColumnInfo(defaultValue = "0") val autoCacheEnabled: Boolean = false
 )

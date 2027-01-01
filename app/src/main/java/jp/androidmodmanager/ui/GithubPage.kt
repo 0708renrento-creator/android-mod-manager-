@@ -27,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -96,6 +97,27 @@ fun GithubPage(manager: GithubRepositoryManager) {
                 status = "取得できませんでした：" + (error.message ?: "不明なエラー")
             } finally {
                 busyAsset = null
+            }
+        }
+    }
+
+    fun refreshAndMaybeCache(fullName: String) {
+        scope.launch {
+            busy = true
+            try {
+                val refreshed = manager.refreshRepository(fullName)
+                status = if (refreshed.lastError != null) {
+                    "更新確認に失敗しました：" + refreshed.lastError
+                } else if (refreshed.autoCacheEnabled) {
+                    val result = manager.autoCacheLatestReleaseAssets(fullName)
+                    "更新確認・自動保存完了：新規 ${result.downloadedCount}件 / 重複 ${result.duplicateCount}件 / 対象外・保留 ${result.skippedCount}件"
+                } else {
+                    "更新確認しました：" + fullName
+                }
+            } catch (error: Exception) {
+                status = "更新確認に失敗しました：" + (error.message ?: "不明なエラー")
+            } finally {
+                busy = false
             }
         }
     }
@@ -224,9 +246,23 @@ fun GithubPage(manager: GithubRepositoryManager) {
                     onClick = {
                         scope.launch {
                             busy = true
-                            sources.forEach { manager.refreshRepository(it.fullName) }
-                            busy = false
-                            status = "登録済みリポジトリの更新確認が完了しました。"
+                            try {
+                                var newlyCached = 0
+                                var skipped = 0
+                                for (source in sources) {
+                                    val refreshed = manager.refreshRepository(source.fullName)
+                                    if (refreshed.lastError == null && refreshed.autoCacheEnabled) {
+                                        val result = manager.autoCacheLatestReleaseAssets(source.fullName)
+                                        newlyCached += result.downloadedCount
+                                        skipped += result.skippedCount
+                                    }
+                                }
+                                status = "すべて更新確認：自動保存 ${newlyCached}件 / 対象外・保留 ${skipped}件"
+                            } catch (error: Exception) {
+                                status = "更新確認に失敗しました：" + (error.message ?: "不明なエラー")
+                            } finally {
+                                busy = false
+                            }
                         }
                     },
                     enabled = !busy && sources.isNotEmpty()
@@ -258,22 +294,42 @@ fun GithubPage(manager: GithubRepositoryManager) {
                             Text("更新あり", color = Color(0xFF7DD6C1), fontWeight = FontWeight.Bold)
                         }
                         IconButton(
-                            onClick = {
-                                scope.launch {
-                                    busy = true
-                                    val refreshed = manager.refreshRepository(source.fullName)
-                                    busy = false
-                                    status = if (refreshed.lastError == null) {
-                                        "更新確認しました：" + source.fullName
-                                    } else refreshed.lastError
-                                }
-                            },
+                            onClick = { refreshAndMaybeCache(source.fullName) },
                             enabled = !busy
                         ) { Icon(Icons.Default.Refresh, contentDescription = "更新確認") }
                         IconButton(onClick = {
                             scope.launch { manager.removeRepository(source.fullName) }
                         }) { Icon(Icons.Default.DeleteOutline, contentDescription = "登録解除", tint = githubMuted) }
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("新リリースの自動保存", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (source.autoCacheEnabled) "ON：条件を満たすZIPをバックグラウンド保存" else "OFF：手動で選んだファイルだけ保存",
+                                color = githubMuted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(
+                            checked = source.autoCacheEnabled,
+                            onCheckedChange = { enabled ->
+                                scope.launch {
+                                    try {
+                                        manager.setAutoCacheEnabled(source.fullName, enabled)
+                                        status = if (enabled) "自動保存をONにしました：" + source.fullName else "自動保存をOFFにしました：" + source.fullName
+                                    } catch (error: Exception) {
+                                        status = error.message ?: "設定を保存できませんでした。"
+                                    }
+                                }
+                            },
+                            enabled = !busy
+                        )
+                    }
+                    Text(
+                        "自動保存の対象：SHA-256公表済みZIPのみ。1ファイル200MB以下、1回最大3件・400MB、GitHub取得ファイルの保存合計は最大1GBです。上限に達した場合は既存ファイルを整理してください。実行・ゲームへの適用はしません。",
+                        color = githubMuted,
+                        style = MaterialTheme.typography.labelSmall
+                    )
                     if (source.lastCheckedAt > 0L) {
                         Text(
                             "最終確認：" + DateFormat.getDateTimeInstance().format(Date(source.lastCheckedAt)),
@@ -356,7 +412,7 @@ fun GithubPage(manager: GithubRepositoryManager) {
 
         item {
             Text(
-                "更新確認はネットワーク接続時に約6時間間隔で実行します。新しいReleaseの通知後、配布ファイルの取り込みは手動です。SHA-256が公表されていないファイルは未検証として明示します。",
+                "更新確認はネットワーク接続時に約6時間間隔で実行します。自動保存はリポジトリごとに有効化した場合だけ動作します。SHA-256未公表・非ZIP・サイズ上限超過のファイルは自動取得しません。",
                 color = githubMuted,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(vertical = 10.dp)

@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -21,6 +22,9 @@ interface ImportedFileDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(file: ImportedFile)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(file: ImportedFile): Long
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAll(files: List<ImportedFile>)
@@ -93,4 +97,33 @@ interface ImportedFileDao {
 
     @Query("DELETE FROM github_sources WHERE fullName = :fullName")
     suspend fun deleteGithubSource(fullName: String)
+
+    @Query("""
+        SELECT * FROM github_asset_downloads
+        WHERE sourceRepository = :sourceRepository
+          AND releaseTag = :releaseTag
+          AND assetId = :assetId
+        LIMIT 1
+    """)
+    suspend fun findGithubAssetDownload(
+        sourceRepository: String,
+        releaseTag: String,
+        assetId: Long
+    ): GithubAssetDownload?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertGithubAssetDownload(download: GithubAssetDownload)
+
+    @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM imported_files WHERE origin = 'github_release'")
+    suspend fun getGithubImportedBytes(): Long
+
+    @Transaction
+    suspend fun insertImportedFileWithGithubDownload(
+        file: ImportedFile,
+        download: GithubAssetDownload
+    ): Long {
+        val rowId = insertIfAbsent(file)
+        if (rowId != -1L) upsertGithubAssetDownload(download)
+        return rowId
+    }
 }
