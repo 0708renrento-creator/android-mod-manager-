@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 4
+# Among Us MOD Manager (Android) — Phase 5
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -27,6 +27,7 @@ Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storag
 - Explicitly distinguish PC DLL files from Android-compatible runtime components.
 
 ### Profiles and backups (Phase 4)
+
 - Create and delete local MOD profiles.
 - Select a default profile inside this manager; this does not patch or activate mods in the game.
 - Attach or detach imported files from each profile.
@@ -45,11 +46,19 @@ gradle --no-daemon :app:assembleDebug
 
 APK output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions builds and uploads this APK as `android-mod-manager-debug-apk` on push to `main`, pull request, or manual workflow dispatch.
 
+### Compatibility diagnostics (Phase 5)
+- Extract MOD identity and dependency declarations from recognized, bounded JSON/XML manifests.
+- Diagnose a selected profile for duplicate MOD identities, conflicting loader declarations, missing required dependencies, dependency version mismatches, and known game-version mismatches.
+- Report three outcomes: Compatible (no inspected conflicts), Incompatible (a known blocking conflict), and Unknown (insufficient evidence).
+- Treat optional missing dependencies as warnings.
+- Migrate Room database v3 to v4 while preserving existing records.
+- Run automated JVM unit tests before APK assembly in GitHub Actions.
+
 ## Important safety and platform limits
 
 This app manages files and reads descriptive metadata only. It does not execute imported binaries, install imported APKs, patch Among Us, bypass anti-cheat, or inject code into another process. A Windows DLL is not an Android plugin; detecting a .NET assembly or CPU architecture does not prove runtime compatibility. Android restricts access to another app's private data.
 
-7z/RAR extraction, real mod-loader integration, compatibility certification, automatic dependency resolution, and safe game-side activation are not implemented. Unknown files are never auto-executed. A successful CI build confirms compilation only; physical-device installation and runtime testing are still required.
+7z/RAR extraction, real mod-loader integration, compatibility certification, automatic dependency downloads, and safe game-side activation are not implemented. Unknown files are never auto-executed. A Compatible result means no conflict was found in the inspected declarations; it does not guarantee runtime compatibility. A successful CI build confirms compilation and unit tests only; physical-device installation, migration on a real Phase 4 database, and runtime testing are still required.
 
 ## Backup limits
 
