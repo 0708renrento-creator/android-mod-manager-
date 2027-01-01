@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import jp.androidmodmanager.data.AppDatabase
 import jp.androidmodmanager.data.FileRepository
+import jp.androidmodmanager.data.GithubAssetCacheWorker
 import jp.androidmodmanager.data.GithubReleaseCheckWorker
 import jp.androidmodmanager.data.GithubRepositoryManager
 import jp.androidmodmanager.ui.ModManagerApp
