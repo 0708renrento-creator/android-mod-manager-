@@ -156,7 +156,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
             scope.launch { snackbar.showSnackbar("通常版Among Usを起動できませんでした。インストール状態を再確認してください。") }
         }
     }
-    val launchStarlight = {
+    val launchStarlight: () -> Unit = {
         val integration = GameIntegration(context)
         if (starlightStatus.installed) {
             if (integration.launchStarlight()) {
