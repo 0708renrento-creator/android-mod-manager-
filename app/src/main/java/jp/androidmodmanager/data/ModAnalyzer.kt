@@ -132,7 +132,7 @@ class ModAnalyzer(private val context: Context) {
                                 if (architecture == null) architecture = pe.architecture
                                 if (managedAssembly == null) managedAssembly = pe.managed
                                 components += if (pe.managed == true) "Managed DLL: $name" else "Native PE DLL: $name"
-                                if (pe.architecture != null) components += "DLL architecture: \${pe.architecture}"
+                                if (pe.architecture != null) components += "DLL architecture: ${pe.architecture}"
                                 warnings += "ZIP内DLLの形式を検出しましたが、Android上での実行互換性は未確認です。"
                             }
                         }
@@ -166,7 +166,7 @@ class ModAnalyzer(private val context: Context) {
                     modName = packageInfo.applicationInfo?.loadLabel(context.packageManager)?.toString()
                     version = packageInfo.versionName
                     author = packageInfo.packageName
-                    components += "Package: \${packageInfo.packageName}"
+                    components += "Package: ${packageInfo.packageName}"
                     val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         packageInfo.longVersionCode
                     } else {
@@ -358,7 +358,7 @@ class ModAnalyzer(private val context: Context) {
         0x8664 -> "x86_64"
         0xaa64 -> "ARM64"
         0x01c0, 0x01c4 -> "ARM"
-        else -> "Unknown PE machine (0x\${machine.toString(16)})"
+        else -> "Unknown PE machine (0x${machine.toString(16)})"
     }
 
     companion object {
