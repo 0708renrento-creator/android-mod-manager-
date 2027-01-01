@@ -2,6 +2,7 @@ package jp.androidmodmanager.data
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.ArrayDeque
 import java.util.Locale
 
 enum class CompatibilityState { COMPATIBLE, INCOMPATIBLE, UNKNOWN }
@@ -53,7 +54,6 @@ object CompatibilityAnalyzer {
         val candidates = selected.filter { it.fileType.uppercase(Locale.ROOT) in SUPPORTED_TYPES }
         val metadataById = analyses.associateBy { it.fileId }
         val moduleMetadata = candidates.mapNotNull { metadataById[it.id] }
-        val filesById = files.associateBy { it.id }
         val libraryModules = files
             .filter { it.fileType.uppercase(Locale.ROOT) in DEPENDENCY_TYPES }
             .mapNotNull { file -> metadataById[file.id]?.let { ModuleRecord(file, it) } }
@@ -370,17 +370,24 @@ object CompatibilityAnalyzer {
         val parsedActual = parseVersion(actual ?: return null) ?: return null
 
         if (expected.startsWith("[") || expected.startsWith("(")) {
-            val match = INTERVAL_PATTERN.matchEntire(expected) ?: return null
-            val lower = match.groupValues[2].trim().takeIf(String::isNotBlank)?.let(::parseVersion)
-            val upper = match.groupValues[3].trim().takeIf(String::isNotBlank)?.let(::parseVersion)
-            if (match.groupValues[2].isNotBlank() && lower == null) return null
-            if (match.groupValues[3].isNotBlank() && upper == null) return null
+            if (expected.length < 3) return null
+            val opening = expected.first()
+            val closing = expected.last()
+            if (opening !in "[(" || closing !in ")]") return null
+            val comma = expected.indexOf(',')
+            if (comma < 0 || comma != expected.lastIndexOf(',')) return null
+            val lowerText = expected.substring(1, comma).trim()
+            val upperText = expected.substring(comma + 1, expected.length - 1).trim()
+            val lower = lowerText.takeIf(String::isNotBlank)?.let(::parseVersion)
+            val upper = upperText.takeIf(String::isNotBlank)?.let(::parseVersion)
+            if (lowerText.isNotBlank() && lower == null) return null
+            if (upperText.isNotBlank() && upper == null) return null
             val lowerComparison = lower?.let { compareVersions(parsedActual, it) }
             val upperComparison = upper?.let { compareVersions(parsedActual, it) }
             val lowerOk = lowerComparison == null ||
-                if (match.groupValues[1] == "[") lowerComparison >= 0 else lowerComparison > 0
+                if (opening == '[') lowerComparison >= 0 else lowerComparison > 0
             val upperOk = upperComparison == null ||
-                if (match.groupValues[4] == "]") upperComparison <= 0 else upperComparison < 0
+                if (closing == ']') upperComparison <= 0 else upperComparison < 0
             return lowerOk && upperOk
         }
 
@@ -503,6 +510,5 @@ object CompatibilityAnalyzer {
     private val VERSION_PATTERN =
         Regex("^([0-9]+(?:\\.[0-9]+)*)(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?$")
     private val COMPARATOR_PATTERN = Regex("^(>=|<=|>|<|=)?(.+)$")
-    private val INTERVAL_PATTERN = Regex("^([[(])([^,]*),([^\\])]*)([])])$")
     private val WILDCARD_PATTERN = Regex("^[vV]?(?:[0-9]+|[xX*])(?:\\.(?:[0-9]+|[xX*])){0,3}$")
 }
