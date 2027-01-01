@@ -21,3 +21,12 @@
 - Add SAF-based export to a user-selected document destination.
 - Display platform-specific warnings for Windows DLL, APK, ZIP, JSON, and XML files.
 - No access to or modification of the game app's private storage.
+
+
+# Phase 4 additions
+- Added Room entities for local MOD profiles and profile-file relationships.
+- Added database v2-to-v3 migration without clearing imported files or analysis metadata.
+- Added profile creation, selection, app-local default profile, and file membership management.
+- Added profile ZIP backup and integrity-checked restore.
+- Restore verifies the backup format, declared item list, safe archive paths, file sizes, and SHA-256 before registering restored files.
+- Existing imports are reused by SHA-256; only missing files are copied into the app's private storage.
