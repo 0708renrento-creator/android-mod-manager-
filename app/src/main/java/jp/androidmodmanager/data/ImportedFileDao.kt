@@ -75,4 +75,22 @@ interface ImportedFileDao {
 
     @Query("DELETE FROM profile_files WHERE profileId = :profileId AND fileId = :fileId")
     suspend fun removeProfileFile(profileId: String, fileId: String)
+
+    @Query("SELECT * FROM github_sources ORDER BY addedAt DESC")
+    fun observeGithubSources(): Flow<List<GithubSource>>
+
+    @Query("SELECT * FROM github_sources ORDER BY addedAt DESC")
+    suspend fun getGithubSources(): List<GithubSource>
+
+    @Query("SELECT * FROM github_sources WHERE fullName = :fullName LIMIT 1")
+    suspend fun findGithubSource(fullName: String): GithubSource?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertGithubSource(source: GithubSource)
+
+    @Update
+    suspend fun updateGithubSource(source: GithubSource)
+
+    @Query("DELETE FROM github_sources WHERE fullName = :fullName")
+    suspend fun deleteGithubSource(fullName: String)
 }

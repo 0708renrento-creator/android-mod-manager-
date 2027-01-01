@@ -5,15 +5,20 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import jp.androidmodmanager.data.AppDatabase
 import jp.androidmodmanager.data.FileRepository
+import jp.androidmodmanager.data.GithubReleaseCheckWorker
+import jp.androidmodmanager.data.GithubRepositoryManager
 import jp.androidmodmanager.ui.ModManagerApp
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val database = AppDatabase.getInstance(applicationContext)
-        val repository = FileRepository(applicationContext, database.importedFileDao())
+        val dao = database.importedFileDao()
+        val repository = FileRepository(applicationContext, dao)
+        val githubManager = GithubRepositoryManager(applicationContext, dao)
+        GithubReleaseCheckWorker.schedule(applicationContext)
         setContent {
-            ModManagerApp(repository = repository)
+            ModManagerApp(repository = repository, githubManager = githubManager)
         }
     }
 }

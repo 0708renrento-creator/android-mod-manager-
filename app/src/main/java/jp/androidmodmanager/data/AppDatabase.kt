@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [ImportedFile::class, ModMetadata::class, ModProfile::class, ProfileFile::class],
-    version = 4,
+    entities = [ImportedFile::class, ModMetadata::class, ModProfile::class, ProfileFile::class, GithubSource::class],
+    version = 5,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -75,6 +75,34 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `imported_files` ADD COLUMN `origin` TEXT NOT NULL DEFAULT 'local'")
+                database.execSQL("ALTER TABLE `imported_files` ADD COLUMN `sourceRepository` TEXT")
+                database.execSQL("ALTER TABLE `imported_files` ADD COLUMN `sourceReleaseTag` TEXT")
+                database.execSQL("ALTER TABLE `imported_files` ADD COLUMN `integrityVerified` INTEGER NOT NULL DEFAULT 0")
+                database.execSQL(
+                    """CREATE TABLE IF NOT EXISTS `github_sources` (
+                        `fullName` TEXT NOT NULL,
+                        `owner` TEXT NOT NULL,
+                        `repository` TEXT NOT NULL,
+                        `isPrivate` INTEGER NOT NULL,
+                        `addedAt` INTEGER NOT NULL,
+                        `lastCheckedAt` INTEGER NOT NULL DEFAULT 0,
+                        `latestReleaseId` INTEGER,
+                        `latestTag` TEXT,
+                        `latestReleaseName` TEXT,
+                        `latestPublishedAt` TEXT,
+                        `latestHtmlUrl` TEXT,
+                        `latestReleaseJson` TEXT,
+                        `updateAvailable` INTEGER NOT NULL DEFAULT 0,
+                        `lastError` TEXT,
+                        PRIMARY KEY(`fullName`)
+                    )""".trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -83,7 +111,7 @@ abstract class AppDatabase : RoomDatabase() {
                 context.applicationContext,
                 AppDatabase::class.java,
                 "mod_manager.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
         }
     }
 }

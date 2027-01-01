@@ -1,6 +1,6 @@
 # Build status and release notes
 
-Current source line: Phase 5 (0.5.0-phase5).
+Current source line: Phase 6 (0.6.0-phase6).
 
 ## Latest verified build
 - Result: **success**
@@ -53,3 +53,12 @@ Current source line: Phase 5 (0.5.0-phase5).
 - Installation, real v3 database migration on an existing device, backup/restore operations on device, and app behavior across Android versions have not been physically verified.
 - Compatibility diagnostics inspect declared metadata only; a clean report is not a runtime guarantee.
 - The app does not install or execute imported APK/DLL files, modify Among Us private storage, or inject code.
+
+## Phase 6 — GitHub sources and releases
+- Register public and private repositories using the GitHub REST API.
+- Encrypt fine-grained read-only token storage with AES/GCM and Android Keystore.
+- Retrieve the latest published stable release; drafts and prereleases are excluded.
+- Schedule network-constrained release checks at six-hour intervals with WorkManager.
+- Download selected release assets on user request and verify GitHub SHA-256 digests when present.
+- Store release origin, tag, and integrity-verification status with imported files.
+- Private repository access, real token handling, release downloads, and device execution are not physically tested yet.

@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FileDownload
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import jp.androidmodmanager.data.FileRepository
+import jp.androidmodmanager.data.GithubRepositoryManager
 import jp.androidmodmanager.data.CompatibilityAnalyzer
 import jp.androidmodmanager.data.CompatibilityIssue
 import jp.androidmodmanager.data.CompatibilityState
@@ -53,12 +55,12 @@ private val accent = Color(0xFF8AA4FF)
 private val muted = Color(0xFF9BA8C1)
 
 private enum class Page(val label: String) {
-    HOME("ホーム"), FILES("ファイル"), MODS("MOD管理"), PROFILES("プロファイル"), SETTINGS("設定")
+    HOME("ホーム"), FILES("ファイル"), MODS("MOD管理"), PROFILES("プロファイル"), GITHUB("GitHub"), SETTINGS("設定")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ModManagerApp(repository: FileRepository) {
+fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryManager) {
     val context = LocalContext.current
     val files by repository.observeFiles().collectAsState(initial = emptyList())
     val analyses by repository.observeMetadata().collectAsState(initial = emptyList())
@@ -188,6 +190,7 @@ fun ModManagerApp(repository: FileRepository) {
                             Page.FILES -> Icons.Default.Folder
                             Page.MODS -> Icons.Default.Extension
                             Page.PROFILES -> Icons.Default.Inventory2
+                            Page.GITHUB -> Icons.Default.CloudDownload
                             Page.SETTINGS -> Icons.Default.Settings
                         }
                         NavigationBarItem(
@@ -318,6 +321,7 @@ fun ModManagerApp(repository: FileRepository) {
                         },
                         onRestore = { restorePicker.launch(arrayOf("application/zip", "application/octet-stream")) }
                     )
+                    Page.GITHUB -> GithubPage(manager = githubManager)
                     Page.SETTINGS -> SettingsPage(files.size)
                 }
             }
@@ -859,7 +863,7 @@ private fun SettingsPage(fileCount: Int) {
         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Among Us MOD Manager")
-                Text("Version 0.5.0 · Phase 5", color = muted)
+                Text("Version 0.6.0 · Phase 6", color = muted)
                 Text("保存ファイル：" + fileCount + "件", color = muted)
                 HorizontalDivider(color = Color(0xFF2B3852))
                 Text("保存先：このアプリ専用の内部ストレージ", color = muted, style = MaterialTheme.typography.bodySmall)

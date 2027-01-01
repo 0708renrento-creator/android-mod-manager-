@@ -1,5 +1,6 @@
 package jp.androidmodmanager.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -17,5 +18,9 @@ data class ImportedFile(
     val sha256: String,
     val importedAt: Long,
     val fileType: String,
-    val extractedPath: String? = null
+    val extractedPath: String? = null,
+    @ColumnInfo(defaultValue = "'local'") val origin: String = "local",
+    val sourceRepository: String? = null,
+    val sourceReleaseTag: String? = null,
+    @ColumnInfo(defaultValue = "0") val integrityVerified: Boolean = false
 )

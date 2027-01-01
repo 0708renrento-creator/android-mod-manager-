@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 5
+# Among Us MOD Manager (Android) — Phase 6
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -54,11 +54,20 @@ APK output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions builds a
 - Migrate Room database v3 to v4 while preserving existing records.
 - Run automated JVM unit tests before APK assembly in GitHub Actions.
 
+### GitHub source and release management (Phase 6)
+- Register public and private GitHub repositories.
+- Store a user-provided fine-grained read-only token encrypted with Android Keystore.
+- Read the latest published stable release; drafts and prereleases are excluded.
+- Check registered sources at approximately six-hour intervals while a network connection is available.
+- Download release assets only after a user action; verify the SHA-256 digest when GitHub publishes one.
+- Clearly mark assets without a published digest as unverified; calculate and store their local SHA-256 without claiming source verification.
+- Keep downloaded release assets in app-private storage and record their source repository and release tag.
+
 ## Important safety and platform limits
 
 This app manages files and reads descriptive metadata only. It does not execute imported binaries, install imported APKs, patch Among Us, bypass anti-cheat, or inject code into another process. A Windows DLL is not an Android plugin; detecting a .NET assembly or CPU architecture does not prove runtime compatibility. Android restricts access to another app's private data.
 
-7z/RAR extraction, real mod-loader integration, compatibility certification, automatic dependency downloads, and safe game-side activation are not implemented. Unknown files are never auto-executed. A Compatible result means no conflict was found in the inspected declarations; it does not guarantee runtime compatibility. A successful CI build confirms compilation and unit tests only; physical-device installation, migration on a real Phase 4 database, and runtime testing are still required.
+7z/RAR extraction, real mod-loader integration, compatibility certification, automatic dependency downloads, automatic release-asset caching, and safe game-side activation are not implemented. Unknown files are never auto-executed. A Compatible result means no conflict was found in the inspected declarations; it does not guarantee runtime compatibility. A successful CI build confirms compilation and unit tests only; physical-device installation, migration on a real Phase 4 database, token storage, private-repository access, and runtime testing are still required.
 
 ## Backup limits
 
