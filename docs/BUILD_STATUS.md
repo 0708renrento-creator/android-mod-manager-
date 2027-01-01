@@ -1,6 +1,6 @@
 # Build status and release notes
 
-Current source line: Phase 4 (0.4.0-phase4).
+Current source line: Phase 5 (0.5.0-phase5).
 
 ## CI build
 - Workflow: `.github/workflows/android-build.yml`
@@ -10,8 +10,7 @@ Current source line: Phase 4 (0.4.0-phase4).
 - Required SDK packages: `platform-tools`, `platforms;android-35`, and `build-tools;35.0.0`
 - Output: `app/build/outputs/apk/debug/app-debug.apk`
 - GitHub Actions artifact: `android-mod-manager-debug-apk`
-
-A green CI build confirms that the Android project compiles. It does not replace installation and runtime testing on physical Android devices.
+- Unit tests run before APK assembly; failed tests prevent artifact upload.
 
 ## Phase 1
 - Import, store, hash, classify, search, export, and delete files.
@@ -20,7 +19,7 @@ A green CI build confirms that the Android project compiles. It does not replace
 ## Phase 2
 - Static metadata inspection for APK, DLL/PE, ZIP, JSON, and XML.
 - No imported binary or assembly is loaded or executed.
-- Unknown compatibility values remain unknown rather than being guessed.
+- Unknown compatibility values remain unknown rather than guessed.
 
 ## Phase 3
 - Detect installed Android Among Us package, show version, and launch the official app.
@@ -33,8 +32,15 @@ A green CI build confirms that the Android project compiles. It does not replace
 - Room database v2-to-v3 migration.
 - Backup restoration never writes to Among Us data or executes imported files.
 
+## Phase 5
+- Extract MOD IDs and dependency declarations from recognized, bounded JSON/XML manifests.
+- Diagnose known game-version mismatch, duplicate MOD identity, conflicting loader declarations, missing required dependencies, and dependency version mismatch.
+- Distinguish Compatible, Incompatible, and Unknown; optional dependencies produce warnings.
+- Room database v3-to-v4 migration adds MOD ID and dependency metadata while preserving existing records.
+- Add JVM unit tests for unknown metadata, Windows DLL incompatibility, loader conflicts, missing/optional dependencies, and game-version mismatch.
+
 ## Validation status
-- The supplied Phase 4 APK's SHA-256 matches the recorded value:
-  `4bf96eb6d81cebc06c438cd5b85f800dd48e785bbf35c8bd9b5320a4d31bcce5`.
-- APK archive structure is readable and contains DEX files and native libraries for the listed Android ABIs.
-- Physical-device install, UI interaction, restore/rollback behavior, and Android-version compatibility are not yet verified.
+- Phase 5 GitHub Actions build and unit-test result: pending.
+- No physical-device UI test or actual Phase 4 database migration test has been performed.
+- The app does not install or execute imported APK/DLL files, modify Among Us private storage, or inject code.
+- Compatibility diagnostics inspect declared metadata only; a clean report is not a runtime guarantee.
