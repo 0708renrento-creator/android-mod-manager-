@@ -27,6 +27,8 @@ class ModAnalyzer(private val context: Context) {
         var author: String? = null
         var gameVersion: String? = null
         var loader: String? = null
+        var modId: String? = null
+        var dependenciesJson = "[]"
         var architecture: String? = null
         var managedAssembly: Boolean? = null
         val components = linkedSetOf<String>()
@@ -38,6 +40,8 @@ class ModAnalyzer(private val context: Context) {
             if (author == null) author = values["author"]
             if (gameVersion == null) gameVersion = values["gameVersion"]
             if (loader == null) loader = values["loader"]
+            if (modId == null) modId = values["modId"]
+            if (dependenciesJson == "[]") dependenciesJson = values["dependenciesJson"] ?: "[]"
         }
 
         when (source.fileType) {
@@ -83,7 +87,7 @@ class ModAnalyzer(private val context: Context) {
                             baseName.endsWith(".xml") -> components += "XML: $name"
                         }
 
-                        val needsMoreMetadata = modName == null || version == null || author == null || gameVersion == null || loader == null
+                        val needsMoreMetadata = modName == null || version == null || author == null || gameVersion == null || loader == null || modId == null || dependenciesJson == "[]"
                         val isManifest = needsMoreMetadata && baseName in JSON_MANIFEST_NAMES + XML_MANIFEST_NAMES
                         val isDllCandidate = !dllInspected && baseName.endsWith(".dll")
                         val captureLimit = when {
@@ -212,7 +216,9 @@ class ModAnalyzer(private val context: Context) {
             managedAssembly = managedAssembly,
             manifestPath = manifestPath,
             detectedComponents = components.joinToString("\n"),
-            warnings = warnings.joinToString("\n")
+            warnings = warnings.joinToString("\n"),
+            modId = modId,
+            dependenciesJson = dependenciesJson
         )
     }
 
@@ -226,10 +232,88 @@ class ModAnalyzer(private val context: Context) {
                 "gameVersion" to setOf("gameversion", "amongusversion", "targetgameversion", "supportedgameversion"),
                 "loader" to setOf("loader", "modloader", "framework")
             )
-            keys.mapNotNull { (output, aliases) -> findJsonValue(root, aliases)?.let { output to it } }.toMap()
+            val result = keys.mapNotNull { (output, aliases) ->
+                findJsonValue(root, aliases)?.let { output to it }
+            }.toMutableMap()
+            findJsonValue(root, setOf("id", "modid", "packageid", "guid"))
+                ?.let { result["modId"] = it }
+            findJsonNode(root, setOf("dependencies"))?.let { node ->
+                result["dependenciesJson"] = serializeJsonDependencies(node)
+            }
+            result
         } catch (_: Exception) {
             emptyMap()
         }
+    }
+
+    private fun findJsonNode(value: Any?, aliases: Set<String>, depth: Int = 0): Any? {
+        if (depth > 5) return null
+        when (value) {
+            is JSONObject -> {
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (key.lowercase(Locale.ROOT) in aliases) return value.opt(key)
+                }
+                val nested = value.keys()
+                while (nested.hasNext()) {
+                    val result = findJsonNode(value.opt(nested.next()), aliases, depth + 1)
+                    if (result != null) return result
+                }
+            }
+            is JSONArray -> for (index in 0 until value.length()) {
+                val result = findJsonNode(value.opt(index), aliases, depth + 1)
+                if (result != null) return result
+            }
+        }
+        return null
+    }
+
+    private fun serializeJsonDependencies(value: Any?): String {
+        val result = JSONArray()
+        fun add(item: Any?, fallbackName: String? = null) {
+            if (result.length() >= MAX_DEPENDENCIES) return
+            when (item) {
+                is String -> {
+                    val name = item.trim().ifBlank { fallbackName.orEmpty() }
+                    if (name.isNotBlank()) result.put(JSONObject().put("name", name.take(MAX_FIELD_LENGTH)))
+                }
+                is JSONObject -> {
+                    val name = listOf("name", "id", "modId", "dependency")
+                        .firstNotNullOfOrNull { key -> item.optString(key).trim().takeIf { it.isNotBlank() && it != "null" } }
+                        ?: fallbackName.orEmpty()
+                    if (name.isNotBlank()) {
+                        val version = listOf("version", "range", "versionRange")
+                            .firstNotNullOfOrNull { key -> item.optString(key).trim().takeIf { it.isNotBlank() && it != "null" } }
+                            .orEmpty()
+                        result.put(
+                            JSONObject()
+                                .put("name", name.take(MAX_FIELD_LENGTH))
+                                .put("version", version.take(150))
+                                .put("optional", item.optBoolean("optional", false))
+                        )
+                    }
+                }
+            }
+        }
+        when (value) {
+            is JSONArray -> for (index in 0 until minOf(value.length(), MAX_DEPENDENCIES)) add(value.opt(index))
+            is JSONObject -> {
+                val looksLikeSingleDependency = listOf("name", "id", "modId", "dependency").any { value.has(it) }
+                if (looksLikeSingleDependency) add(value) else {
+                    val keys = value.keys()
+                    while (keys.hasNext() && result.length() < MAX_DEPENDENCIES) {
+                        val key = keys.next()
+                        val item = value.opt(key)
+                        if (item is String) {
+                            result.put(JSONObject().put("name", key.take(MAX_FIELD_LENGTH)).put("version", item.take(150)))
+                        } else add(item, key)
+                    }
+                }
+            }
+            is String -> add(value)
+        }
+        return result.toString()
     }
 
     private fun findJsonValue(value: Any?, aliases: Set<String>, depth: Int = 0): String? {
@@ -272,26 +356,46 @@ class ModAnalyzer(private val context: Context) {
             "version" to setOf("version", "modversion"),
             "author" to setOf("author", "authors", "creator", "maintainer"),
             "gameVersion" to setOf("gameversion", "amongusversion", "targetgameversion", "supportedgameversion"),
-            "loader" to setOf("loader", "modloader", "framework")
+            "loader" to setOf("loader", "modloader", "framework"),
+            "modId" to setOf("id", "modid", "packageid", "guid")
         )
         val found = mutableMapOf<String, String>()
+        val dependencies = JSONArray()
         return try {
             val parser = Xml.newPullParser()
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
             parser.setInput(ByteArrayInputStream(bytes), "UTF-8")
             var event = parser.eventType
-            while (event != XmlPullParser.END_DOCUMENT && found.size < aliases.size) {
+            while (event != XmlPullParser.END_DOCUMENT && (found.size < aliases.size || dependencies.length() < MAX_DEPENDENCIES)) {
                 if (event == XmlPullParser.START_TAG) {
                     val tag = parser.name.substringAfter(':').lowercase(Locale.ROOT)
-                    val target = aliases.entries.firstOrNull { tag in it.value }?.key
-                    if (target != null && target !in found) {
-                        val value = parser.nextText().trim()
-                        if (value.isNotBlank()) found[target] = value.take(MAX_FIELD_LENGTH)
+                    if (tag == "dependency" && dependencies.length() < MAX_DEPENDENCIES) {
+                        val name = (parser.getAttributeValue(null, "name")
+                            ?: parser.getAttributeValue(null, "id")
+                            ?: parser.getAttributeValue(null, "modId")
+                            ?: parser.nextText()).trim()
+                        if (name.isNotBlank()) {
+                            val version = (parser.getAttributeValue(null, "version")
+                                ?: parser.getAttributeValue(null, "range")
+                                ?: parser.getAttributeValue(null, "versionRange")).orEmpty()
+                            val optional = parser.getAttributeValue(null, "optional")?.toBooleanStrictOrNull() ?: false
+                            dependencies.put(
+                                JSONObject().put("name", name.take(MAX_FIELD_LENGTH))
+                                    .put("version", version.take(150)).put("optional", optional)
+                            )
+                        }
+                    } else {
+                        val target = aliases.entries.firstOrNull { tag in it.value }?.key
+                        if (target != null && target !in found) {
+                            val value = parser.nextText().trim()
+                            if (value.isNotBlank()) found[target] = value.take(MAX_FIELD_LENGTH)
+                        }
                     }
                 }
                 event = parser.next()
             }
+            if (dependencies.length() > 0) found["dependenciesJson"] = dependencies.toString()
             found
         } catch (_: Exception) {
             emptyMap()
@@ -368,6 +472,7 @@ class ModAnalyzer(private val context: Context) {
         private const val MAX_ZIP_SCAN_BYTES = 64L * 1024L * 1024L
         private const val MAX_ARCHIVE_ENTRIES = 5000
         private const val MAX_FIELD_LENGTH = 500
+        private const val MAX_DEPENDENCIES = 500
         private val JSON_MANIFEST_NAMES = setOf("mod.json", "manifest.json", "modinfo.json", "about.json", "metadata.json", "plugin.json", "package.json")
         private val XML_MANIFEST_NAMES = setOf("mod.xml", "manifest.xml", "metadata.xml")
     }
