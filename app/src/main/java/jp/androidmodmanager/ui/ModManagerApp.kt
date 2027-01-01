@@ -32,6 +32,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import jp.androidmodmanager.data.FileRepository
+import jp.androidmodmanager.data.CompatibilityAnalyzer
+import jp.androidmodmanager.data.CompatibilityIssue
+import jp.androidmodmanager.data.CompatibilityState
+import jp.androidmodmanager.data.ProfileCompatibilityReport
 import jp.androidmodmanager.data.GameInstallStatus
 import jp.androidmodmanager.data.GameIntegration
 import jp.androidmodmanager.data.ImportedFile
@@ -237,6 +241,9 @@ fun ModManagerApp(repository: FileRepository) {
                     Page.MODS -> ModManagementPage(
                         files = files,
                         analyses = analyses.associateBy { it.fileId },
+                        profileName = profiles.firstOrNull { it.id == effectiveProfileId }?.name,
+                        profileFileIds = profileFileIds.toSet(),
+                        installedGameVersion = gameStatus.versionName.takeIf { gameStatus.installed },
                         analyzingFileId = analyzingFileId,
                         onAnalyze = { file ->
                             analyzingFileId = file.id
@@ -544,6 +551,9 @@ private fun FileCard(file: ImportedFile, onDelete: () -> Unit, onExport: () -> U
 private fun ModManagementPage(
     files: List<ImportedFile>,
     analyses: Map<String, ModMetadata>,
+    profileName: String?,
+    profileFileIds: Set<String>,
+    installedGameVersion: String?,
     analyzingFileId: String?,
     onAnalyze: (ImportedFile) -> Unit
 ) {
@@ -561,6 +571,13 @@ private fun ModManagementPage(
                 }
             }
         }
+        val diagnosticReport = CompatibilityAnalyzer.assessProfile(
+            files = files,
+            analyses = analyses.values.toList(),
+            selectedFileIds = profileFileIds,
+            installedGameVersion = installedGameVersion
+        )
+        item { CompatibilitySummaryCard(profileName, diagnosticReport) }
         if (candidates.isEmpty()) {
             item {
                 Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
@@ -616,6 +633,56 @@ private fun ModManagementPage(
             }
         }
         item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+@Composable
+private fun CompatibilitySummaryCard(profileName: String?, report: ProfileCompatibilityReport) {
+    val stateLabel = when (report.state) {
+        CompatibilityState.COMPATIBLE -> "互換性上の競合なし"
+        CompatibilityState.INCOMPATIBLE -> "競合あり・適用不可"
+        CompatibilityState.UNKNOWN -> "判定保留・情報不足"
+    }
+    val stateColor = when (report.state) {
+        CompatibilityState.COMPATIBLE -> Color(0xFF7DD6C1)
+        CompatibilityState.INCOMPATIBLE -> Color(0xFFFF8A80)
+        CompatibilityState.UNKNOWN -> Color(0xFFFFD58A)
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("プロファイル診断", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(profileName?.let { "対象：$it" } ?: "対象プロファイル：未選択", color = muted, style = MaterialTheme.typography.bodySmall)
+            Text(stateLabel, color = stateColor, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("対象 ${report.moduleCount}件", color = muted, style = MaterialTheme.typography.bodySmall)
+                Text("依存 ${report.dependencyCount}件", color = muted, style = MaterialTheme.typography.bodySmall)
+                Text("未解決 ${report.unresolvedDependencyCount}件", color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+            if (report.loaderDeclarations.isNotEmpty()) {
+                Text("宣言ローダー：${report.loaderDeclarations.joinToString(" / ")}", color = muted, style = MaterialTheme.typography.bodySmall)
+                Text("ローダー名はマニフェストの宣言値です。端末への導入・動作確認済みという意味ではありません。", color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+            if (report.issues.isEmpty()) {
+                Text("検出可能な競合はありません。ただし、実機での動作保証ではありません。", color = muted, style = MaterialTheme.typography.bodySmall)
+            } else {
+                HorizontalDivider(color = Color(0xFF2B3852))
+                report.issues.take(8).forEach { issue ->
+                    val color = when (issue.level) {
+                        jp.androidmodmanager.data.DiagnosticLevel.BLOCKING -> Color(0xFFFF8A80)
+                        jp.androidmodmanager.data.DiagnosticLevel.UNKNOWN -> Color(0xFFFFD58A)
+                        jp.androidmodmanager.data.DiagnosticLevel.WARNING -> muted
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(issue.title, color = color, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                        Text(issue.message, color = muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (report.issues.size > 8) {
+                    Text("ほか ${report.issues.size - 8}件の指摘があります。", color = muted, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            Text("この診断は読み取れた情報に基づく静的判定です。MODの実行・ゲームへの適用は行いません。", color = Color(0xFFFFD58A), style = MaterialTheme.typography.labelSmall)
+        }
     }
 }
 
