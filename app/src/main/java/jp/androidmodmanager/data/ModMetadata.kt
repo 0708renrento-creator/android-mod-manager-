@@ -30,5 +30,7 @@ data class ModMetadata(
     val managedAssembly: Boolean?,
     val manifestPath: String?,
     val detectedComponents: String,
-    val warnings: String
+    val warnings: String,
+    val modId: String? = null,
+    val dependenciesJson: String = "[]"
 )
