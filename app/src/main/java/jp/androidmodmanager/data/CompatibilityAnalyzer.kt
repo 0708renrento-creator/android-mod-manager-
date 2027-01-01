@@ -97,13 +97,22 @@ object CompatibilityAnalyzer {
                     "対象ゲーム版が不明",
                     "「${file.displayName}」の対象ゲームバージョンがマニフェストから読み取れません。"
                 )
-            } else if (!sameVersion(metadata.gameVersion, installedGameVersion)) {
-                issues += CompatibilityIssue(
-                    DiagnosticLevel.BLOCKING,
-                    "ゲームバージョン不一致",
-                    "「${file.displayName}」は ${metadata.gameVersion} 向けですが、端末のAmong Usは ${installedGameVersion} です。",
-                    metadata.manifestPath
-                )
+            } else {
+                when (satisfiesVersion(installedGameVersion, metadata.gameVersion)) {
+                    true -> Unit
+                    false -> issues += CompatibilityIssue(
+                        DiagnosticLevel.BLOCKING,
+                        "ゲームバージョン不一致",
+                        "「${file.displayName}」は ${metadata.gameVersion} 向けですが、端末のAmong Usは ${installedGameVersion} です。",
+                        metadata.manifestPath
+                    )
+                    null -> issues += CompatibilityIssue(
+                        DiagnosticLevel.UNKNOWN,
+                        "ゲームバージョンの照合不可",
+                        "「${file.displayName}」の対象ゲーム版の書式を照合できません。",
+                        metadata.manifestPath
+                    )
+                }
             }
         }
 
@@ -274,11 +283,12 @@ object CompatibilityAnalyzer {
         return 0
     }
 
-    private fun sameVersion(left: String, right: String): Boolean =
-        left.trim().removePrefix("v").removePrefix("V").equals(
-            right.trim().removePrefix("v").removePrefix("V"),
-            ignoreCase = true
-        )
+    private fun sameVersion(left: String, right: String): Boolean {
+        val normalizedLeft = left.trim().removePrefix("v").removePrefix("V")
+        val normalizedRight = right.trim().removePrefix("v").removePrefix("V")
+        return normalizedLeft.equals(normalizedRight, ignoreCase = true) ||
+            compareNumericVersions(normalizedLeft, normalizedRight) == 0
+    }
 
     private fun normalizeName(value: String): String =
         value.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
