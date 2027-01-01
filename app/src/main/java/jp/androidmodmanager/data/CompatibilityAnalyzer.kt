@@ -14,22 +14,33 @@ data class CompatibilityIssue(
     val evidence: String? = null
 )
 
+data class DependencyProfileSuggestion(
+    val fileId: String,
+    val fileName: String,
+    val modName: String,
+    val version: String?,
+    val requiredBy: String
+)
+
 data class ProfileCompatibilityReport(
     val state: CompatibilityState,
     val moduleCount: Int,
     val dependencyCount: Int,
     val unresolvedDependencyCount: Int,
     val loaderDeclarations: List<String>,
-    val issues: List<CompatibilityIssue>
+    val issues: List<CompatibilityIssue>,
+    val dependencySuggestions: List<DependencyProfileSuggestion> = emptyList()
 )
 
 /**
  * Conservative, metadata-only diagnostics. It never executes or modifies imported files.
- * A Compatible result means only that the inspected declarations did not show a conflict;
- * it is not a certification that a MOD will run in the game.
+ * Suggested dependency files are already imported locally and are only added to a manager
+ * profile after the user confirms. A clean result is not a runtime compatibility guarantee.
  */
 object CompatibilityAnalyzer {
     private data class Dependency(val name: String, val version: String, val optional: Boolean)
+    private data class ModuleRecord(val file: ImportedFile, val metadata: ModMetadata)
+    private data class ParsedVersion(val numbers: List<Long>, val prerelease: List<String>?)
 
     fun assessProfile(
         files: List<ImportedFile>,
@@ -42,8 +53,17 @@ object CompatibilityAnalyzer {
         val candidates = selected.filter { it.fileType.uppercase(Locale.ROOT) in SUPPORTED_TYPES }
         val metadataById = analyses.associateBy { it.fileId }
         val moduleMetadata = candidates.mapNotNull { metadataById[it.id] }
+        val filesById = files.associateBy { it.id }
+        val libraryModules = files
+            .filter { it.fileType.uppercase(Locale.ROOT) in DEPENDENCY_TYPES }
+            .mapNotNull { file -> metadataById[file.id]?.let { ModuleRecord(file, it) } }
+        val libraryByIdentity = libraryModules.mapNotNull { record ->
+            moduleIdentity(record.metadata)?.let { it to record }
+        }.groupBy({ it.first }, { it.second })
+
         var dependencyCount = 0
         var unresolvedDependencyCount = 0
+        val suggestions = linkedMapOf<String, DependencyProfileSuggestion>()
 
         if (selected.isEmpty()) {
             issues += CompatibilityIssue(
@@ -60,8 +80,7 @@ object CompatibilityAnalyzer {
             )
         }
 
-        val unanalysed = candidates.filter { metadataById[it.id] == null }
-        unanalysed.forEach { file ->
+        candidates.filter { metadataById[it.id] == null }.forEach { file ->
             issues += CompatibilityIssue(
                 DiagnosticLevel.UNKNOWN,
                 "未解析ファイル",
@@ -127,8 +146,7 @@ object CompatibilityAnalyzer {
         }
 
         val identities = moduleMetadata.mapNotNull { metadata ->
-            val identity = metadata.modId?.takeIf(String::isNotBlank) ?: metadata.modName?.takeIf(String::isNotBlank)
-            identity?.let { normalizeName(it) to (metadata.modName ?: it) }
+            moduleIdentity(metadata)?.let { it to (metadata.modName ?: it) }
         }
         identities.groupBy { it.first }.filterValues { it.size > 1 }.forEach { (key, values) ->
             issues += CompatibilityIssue(
@@ -139,59 +157,56 @@ object CompatibilityAnalyzer {
             )
         }
 
-        val knownModules = moduleMetadata.mapNotNull { metadata ->
-            val identity = metadata.modId?.takeIf(String::isNotBlank) ?: metadata.modName?.takeIf(String::isNotBlank)
-            identity?.let { normalizeName(it) to metadata }
+        val selectedByIdentity = moduleMetadata.mapNotNull { metadata ->
+            moduleIdentity(metadata)?.let { it to metadata }
         }.groupBy({ it.first }, { it.second })
 
-        moduleMetadata.forEach { metadata ->
-            val dependencies = parseDependencies(metadata.dependenciesJson)
+        // Expand the local dependency graph without downloading or executing anything.
+        // Each file is visited at most once, so circular dependencies cannot loop forever.
+        val pending = ArrayDeque<ModMetadata>()
+        moduleMetadata.forEach { pending.addLast(it) }
+        val visitedFileIds = mutableSetOf<String>()
+        while (pending.isNotEmpty()) {
+            val parent = pending.removeFirst()
+            if (!visitedFileIds.add(parent.fileId)) continue
+            val parentName = parent.modName?.takeIf(String::isNotBlank) ?: parent.fileId
+            val dependencies = parseDependencies(parent.dependenciesJson)
             if (dependencies == null) {
                 issues += CompatibilityIssue(
                     DiagnosticLevel.UNKNOWN,
                     "依存情報を解析できません",
-                    "「${metadata.modName ?: metadata.fileId}」の依存情報が不正な形式です。",
-                    metadata.manifestPath
+                    "「${parentName}」の依存情報が不正な形式です。",
+                    parent.manifestPath
                 )
-                return@forEach
+                continue
             }
             dependencyCount += dependencies.size
+
             dependencies.forEach { dependency ->
-                val matches = knownModules[normalizeName(dependency.name)].orEmpty()
-                if (matches.isEmpty()) {
-                    if (!dependency.optional) {
-                        unresolvedDependencyCount++
-                        issues += CompatibilityIssue(
-                            DiagnosticLevel.BLOCKING,
-                            "必須依存MODが不足",
-                            "「${metadata.modName ?: metadata.fileId}」には「${dependency.name}」が必要ですが、プロファイル内に見つかりません。",
-                            dependency.version.ifBlank { null }
-                        )
-                    } else {
-                        issues += CompatibilityIssue(
-                            DiagnosticLevel.WARNING,
-                            "任意依存MODが未登録",
-                            "「${dependency.name}」は任意依存のため、未登録でもブロックしません。"
-                        )
-                    }
-                } else if (matches.size > 1) {
+                val identity = normalizeName(dependency.name)
+                val selectedMatches = selectedByIdentity[identity].orEmpty()
+
+                if (selectedMatches.size > 1) {
                     unresolvedDependencyCount++
+                    val level = if (dependency.optional) DiagnosticLevel.WARNING else DiagnosticLevel.BLOCKING
                     issues += CompatibilityIssue(
-                        DiagnosticLevel.BLOCKING,
+                        level,
                         "依存MODが一意に決まりません",
-                        "「${dependency.name}」に一致するファイルが複数あります。重複を解消してください。"
+                        "「${dependency.name}」に一致するファイルがプロファイル内に複数あります。重複を解消してください。"
                     )
-                } else {
-                    val actualVersion = matches.single().version
-                    val versionResult = satisfiesVersion(actualVersion, dependency.version)
-                    when (versionResult) {
+                    return@forEach
+                }
+
+                if (selectedMatches.size == 1) {
+                    val selectedDependency = selectedMatches.single()
+                    when (satisfiesVersion(selectedDependency.version, dependency.version)) {
                         true -> Unit
                         false -> {
-                            unresolvedDependencyCount++
+                            if (!dependency.optional) unresolvedDependencyCount++
                             issues += CompatibilityIssue(
-                                DiagnosticLevel.BLOCKING,
+                                if (dependency.optional) DiagnosticLevel.WARNING else DiagnosticLevel.BLOCKING,
                                 "依存MODのバージョン不一致",
-                                "「${dependency.name}」は ${dependency.version} が必要ですが、登録版は ${actualVersion ?: "不明"} です。"
+                                "「${dependency.name}」は ${dependency.version} が必要ですが、プロファイル内の登録版は ${selectedDependency.version ?: "不明"} です。"
                             )
                         }
                         null -> issues += CompatibilityIssue(
@@ -200,6 +215,92 @@ object CompatibilityAnalyzer {
                             "「${dependency.name}」のバージョン情報または制約形式が不足しています。"
                         )
                     }
+                    return@forEach
+                }
+
+                val libraryMatches = libraryByIdentity[identity].orEmpty()
+                if (libraryMatches.isEmpty()) {
+                    if (dependency.optional) {
+                        issues += CompatibilityIssue(
+                            DiagnosticLevel.WARNING,
+                            "任意依存MODが未登録",
+                            "「${dependency.name}」は任意依存のため、未登録でもブロックしません。"
+                        )
+                    } else {
+                        unresolvedDependencyCount++
+                        issues += CompatibilityIssue(
+                            DiagnosticLevel.BLOCKING,
+                            "必須依存MODが見つかりません",
+                            "「${parentName}」には「${dependency.name}」が必要ですが、プロファイルにも端末内のファイル一覧にも見つかりません。",
+                            dependency.version.ifBlank { null }
+                        )
+                    }
+                    return@forEach
+                }
+
+                val evaluated = libraryMatches.map { record ->
+                    record to satisfiesVersion(record.metadata.version, dependency.version)
+                }
+                val compatible = evaluated.filter { it.second == true }
+                if (compatible.size == 1) {
+                    val match = compatible.single().first
+                    if (!dependency.optional) {
+                        unresolvedDependencyCount++
+                        suggestions.putIfAbsent(
+                            match.file.id,
+                            DependencyProfileSuggestion(
+                                fileId = match.file.id,
+                                fileName = match.file.displayName,
+                                modName = match.metadata.modName ?: dependency.name,
+                                version = match.metadata.version,
+                                requiredBy = parentName
+                            )
+                        )
+                        issues += CompatibilityIssue(
+                            DiagnosticLevel.BLOCKING,
+                            "依存MODをプロファイルに追加できます",
+                            "「${dependency.name}」は端末内にありますが、現在のプロファイルには未登録です。下の追加ボタンから取り込めます。",
+                            match.file.displayName
+                        )
+                    } else {
+                        issues += CompatibilityIssue(
+                            DiagnosticLevel.WARNING,
+                            "任意依存MODがライブラリにあります",
+                            "「${dependency.name}」は端末内にありますが、現在のプロファイルには含まれていません。"
+                        )
+                    }
+                    if (visitedFileIds.contains(match.metadata.fileId).not()) {
+                        pending.addLast(match.metadata)
+                    }
+                    return@forEach
+                }
+
+                if (compatible.size > 1 || libraryMatches.size > 1) {
+                    if (!dependency.optional) unresolvedDependencyCount++
+                    issues += CompatibilityIssue(
+                        if (dependency.optional) DiagnosticLevel.WARNING else DiagnosticLevel.BLOCKING,
+                        "依存MODの候補が複数あります",
+                        "「${dependency.name}」に一致するファイルが複数あるか、必要なバージョンを満たす候補を一つに絞れません。"
+                    )
+                    return@forEach
+                }
+
+                val onlyMatch = evaluated.single()
+                when (onlyMatch.second) {
+                    false -> {
+                        if (!dependency.optional) unresolvedDependencyCount++
+                        issues += CompatibilityIssue(
+                            if (dependency.optional) DiagnosticLevel.WARNING else DiagnosticLevel.BLOCKING,
+                            "依存MODのバージョン不一致",
+                            "「${dependency.name}」は ${dependency.version} が必要ですが、端末内の登録版は ${onlyMatch.first.metadata.version ?: "不明"} です。"
+                        )
+                    }
+                    null -> issues += CompatibilityIssue(
+                        DiagnosticLevel.UNKNOWN,
+                        "依存MODの版を照合できません",
+                        "「${dependency.name}」の登録版またはバージョン制約の形式が不足しています。"
+                    )
+                    true -> Unit
                 }
             }
         }
@@ -215,7 +316,8 @@ object CompatibilityAnalyzer {
             dependencyCount = dependencyCount,
             unresolvedDependencyCount = unresolvedDependencyCount,
             loaderDeclarations = loaders,
-            issues = issues.distinct()
+            issues = issues.distinct(),
+            dependencySuggestions = suggestions.values.toList()
         )
     }
 
@@ -252,42 +354,143 @@ object CompatibilityAnalyzer {
         return ""
     }
 
-    private fun satisfiesVersion(actual: String?, constraint: String): Boolean? {
-        val expected = constraint.trim()
-        if (expected.isBlank() || expected == "*") return true
-        if (actual.isNullOrBlank()) return null
-        val operators = listOf(">=", "<=", ">", "<", "=")
-        val operator = operators.firstOrNull { expected.startsWith(it) }
-        if (operator == null) return sameVersion(actual, expected)
-        val target = expected.removePrefix(operator).trim()
-        val comparison = compareNumericVersions(actual, target) ?: return null
-        return when (operator) {
-            ">=" -> comparison >= 0
-            "<=" -> comparison <= 0
-            ">" -> comparison > 0
-            "<" -> comparison < 0
-            else -> comparison == 0
-        }
+    private fun moduleIdentity(metadata: ModMetadata): String? {
+        val identity = metadata.modId?.takeIf(String::isNotBlank)
+            ?: metadata.modName?.takeIf(String::isNotBlank)
+        return identity?.let(::normalizeName)?.takeIf(String::isNotBlank)
     }
 
-    private fun compareNumericVersions(left: String, right: String): Int? {
-        val numberPattern = Regex("\\d+")
-        val a = numberPattern.findAll(left).mapNotNull { it.value.toLongOrNull() }.toList()
-        val b = numberPattern.findAll(right).mapNotNull { it.value.toLongOrNull() }.toList()
-        if (a.isEmpty() || b.isEmpty()) return null
-        for (index in 0 until maxOf(a.size, b.size)) {
-            val first = a.getOrElse(index) { 0L }
-            val second = b.getOrElse(index) { 0L }
-            if (first != second) return first.compareTo(second)
+    /**
+     * Supports exact versions, comparison sets, caret/tilde ranges, interval notation,
+     * and x/* wildcards. Unsupported syntax returns null (Unknown), never a false match.
+     */
+    fun satisfiesVersion(actual: String?, constraint: String): Boolean? {
+        val expected = constraint.trim()
+        if (expected.isBlank() || expected == "*" || expected.equals("x", true)) return true
+        val parsedActual = parseVersion(actual ?: return null) ?: return null
+
+        if (expected.startsWith("[") || expected.startsWith("(")) {
+            val match = INTERVAL_PATTERN.matchEntire(expected) ?: return null
+            val lower = match.groupValues[2].trim().takeIf(String::isNotBlank)?.let(::parseVersion)
+            val upper = match.groupValues[3].trim().takeIf(String::isNotBlank)?.let(::parseVersion)
+            if (match.groupValues[2].isNotBlank() && lower == null) return null
+            if (match.groupValues[3].isNotBlank() && upper == null) return null
+            val lowerComparison = lower?.let { compareVersions(parsedActual, it) }
+            val upperComparison = upper?.let { compareVersions(parsedActual, it) }
+            val lowerOk = lowerComparison == null ||
+                if (match.groupValues[1] == "[") lowerComparison >= 0 else lowerComparison > 0
+            val upperOk = upperComparison == null ||
+                if (match.groupValues[4] == "]") upperComparison <= 0 else upperComparison < 0
+            return lowerOk && upperOk
+        }
+
+        if (expected.startsWith("^") || expected.startsWith("~")) {
+            val target = parseVersion(expected.drop(1).trim()) ?: return null
+            val comparison = compareVersions(parsedActual, target)
+            if (comparison < 0) return false
+            val upper = if (expected.startsWith("^")) caretUpperBound(target) else tildeUpperBound(target)
+            return compareVersions(parsedActual, upper) < 0
+        }
+
+        if (WILDCARD_PATTERN.matches(expected)) {
+            val parts = expected.removePrefix("v").removePrefix("V").split(".")
+            var fixedCount = 0
+            for (part in parts) {
+                if (part == "*" || part.equals("x", true)) break
+                if (part.toLongOrNull() == null) return null
+                fixedCount++
+            }
+            if (fixedCount == 0) return true
+            if (parsedActual.prerelease != null) return false
+            for (index in 0 until fixedCount) {
+                val wanted = parts[index].toLongOrNull() ?: return null
+                if ((parsedActual.numbers.getOrElse(index) { 0L }) != wanted) return false
+            }
+            return true
+        }
+
+        val terms = expected.split(Regex("[,\\s]+")).filter(String::isNotBlank)
+        if (terms.isEmpty()) return null
+        if (terms.size > 1 || terms.any { COMPARATOR_PATTERN.matches(it) }) {
+            for (term in terms) {
+                val match = COMPARATOR_PATTERN.matchEntire(term) ?: return null
+                val operator = match.groupValues[1].ifBlank { "=" }
+                val target = parseVersion(match.groupValues[2]) ?: return null
+                val comparison = compareVersions(parsedActual, target)
+                val satisfied = when (operator) {
+                    ">=" -> comparison >= 0
+                    "<=" -> comparison <= 0
+                    ">" -> comparison > 0
+                    "<" -> comparison < 0
+                    "=" -> comparison == 0
+                    else -> return null
+                }
+                if (!satisfied) return false
+            }
+            return true
+        }
+
+        val target = parseVersion(expected) ?: return null
+        return compareVersions(parsedActual, target) == 0
+    }
+
+    private fun parseVersion(raw: String): ParsedVersion? {
+        val value = raw.trim().removePrefix("v").removePrefix("V")
+        val match = VERSION_PATTERN.matchEntire(value) ?: return null
+        val numbers = match.groupValues[1].split(".").map { it.toLongOrNull() ?: return null }
+        val prerelease = match.groupValues[2].takeIf(String::isNotBlank)?.split(".")
+        return ParsedVersion(numbers, prerelease)
+    }
+
+    private fun compareVersions(left: ParsedVersion, right: ParsedVersion): Int {
+        for (index in 0 until maxOf(left.numbers.size, right.numbers.size)) {
+            val a = left.numbers.getOrElse(index) { 0L }
+            val b = right.numbers.getOrElse(index) { 0L }
+            if (a != b) return a.compareTo(b)
+        }
+        val leftPre = left.prerelease
+        val rightPre = right.prerelease
+        if (leftPre == null && rightPre == null) return 0
+        if (leftPre == null) return 1
+        if (rightPre == null) return -1
+        for (index in 0 until maxOf(leftPre.size, rightPre.size)) {
+            if (index >= leftPre.size) return -1
+            if (index >= rightPre.size) return 1
+            val a = leftPre[index]
+            val b = rightPre[index]
+            val aNumber = a.toLongOrNull()
+            val bNumber = b.toLongOrNull()
+            val comparison = when {
+                aNumber != null && bNumber != null -> aNumber.compareTo(bNumber)
+                aNumber != null -> -1
+                bNumber != null -> 1
+                else -> a.compareTo(b)
+            }
+            if (comparison != 0) return comparison
         }
         return 0
     }
 
-    private fun sameVersion(left: String, right: String): Boolean {
-        val normalizedLeft = left.trim().removePrefix("v").removePrefix("V")
-        val normalizedRight = right.trim().removePrefix("v").removePrefix("V")
-        return normalizedLeft.equals(normalizedRight, ignoreCase = true) ||
-            compareNumericVersions(normalizedLeft, normalizedRight) == 0
+    private fun caretUpperBound(version: ParsedVersion): ParsedVersion {
+        val values = version.numbers.toMutableList()
+        while (values.size < 3) values.add(0L)
+        val index = when {
+            values[0] > 0L -> 0
+            values[1] > 0L -> 1
+            else -> 2
+        }
+        values[index] = values[index] + 1L
+        for (next in index + 1 until values.size) values[next] = 0L
+        return ParsedVersion(values, null)
+    }
+
+    private fun tildeUpperBound(version: ParsedVersion): ParsedVersion {
+        val values = version.numbers.toMutableList()
+        while (values.size < 3) values.add(0L)
+        val index = if (version.numbers.size <= 1) 0 else 1
+        values[index] = values[index] + 1L
+        for (next in index + 1 until values.size) values[next] = 0L
+        return ParsedVersion(values, null)
     }
 
     private fun normalizeName(value: String): String =
@@ -295,4 +498,11 @@ object CompatibilityAnalyzer {
 
     private const val MAX_DEPENDENCIES = 500
     private val SUPPORTED_TYPES = setOf("DLL", "ZIP", "APK", "JSON", "XML", "ARCHIVE")
+    // Never recommend Windows DLLs as Android dependency packages.
+    private val DEPENDENCY_TYPES = setOf("ZIP", "APK", "JSON", "XML", "ARCHIVE")
+    private val VERSION_PATTERN =
+        Regex("^([0-9]+(?:\\.[0-9]+)*)(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?$")
+    private val COMPARATOR_PATTERN = Regex("^(>=|<=|>|<|=)?(.+)$")
+    private val INTERVAL_PATTERN = Regex("^([[(])([^,]*),([^\\])]*)([])])$")
+    private val WILDCARD_PATTERN = Regex("^[vV]?(?:[0-9]+|[xX*])(?:\\.(?:[0-9]+|[xX*])){0,3}$")
 }
