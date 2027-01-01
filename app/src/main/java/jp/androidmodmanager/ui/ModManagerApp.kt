@@ -13,10 +13,12 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.*
@@ -25,10 +27,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import jp.androidmodmanager.data.FileRepository
+import jp.androidmodmanager.data.GameInstallStatus
+import jp.androidmodmanager.data.GameIntegration
 import jp.androidmodmanager.data.ImportedFile
 import jp.androidmodmanager.data.ModMetadata
 import kotlinx.coroutines.launch
@@ -48,6 +53,7 @@ private enum class Page(val label: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModManagerApp(repository: FileRepository) {
+    val context = LocalContext.current
     val files by repository.observeFiles().collectAsState(initial = emptyList())
     val analyses by repository.observeMetadata().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
@@ -55,7 +61,9 @@ fun ModManagerApp(repository: FileRepository) {
     var page by remember { mutableStateOf(Page.HOME) }
     var search by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<ImportedFile?>(null) }
+    var pendingExport by remember { mutableStateOf<ImportedFile?>(null) }
     var analyzingFileId by remember { mutableStateOf<String?>(null) }
+    var gameStatus by remember { mutableStateOf(GameIntegration(context).checkInstalled()) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         if (uris.isNotEmpty()) scope.launch {
@@ -79,7 +87,26 @@ fun ModManagerApp(repository: FileRepository) {
             snackbar.showSnackbar(message)
         }
     }
+
+    val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri: Uri? ->
+        val selected = pendingExport
+        pendingExport = null
+        if (uri != null && selected != null) scope.launch {
+            try {
+                repository.exportToUri(selected.id, uri)
+                snackbar.showSnackbar("書き出しました：" + selected.displayName)
+            } catch (error: Exception) {
+                snackbar.showSnackbar("書き出しに失敗しました：" + (error.message ?: "不明なエラー"))
+            }
+        }
+    }
+
     val launchPicker = { picker.launch(arrayOf("*/*")) }
+    val launchGame = {
+        if (!GameIntegration(context).launchInstalledGame()) {
+            scope.launch { snackbar.showSnackbar("Among Usを起動できませんでした。インストール状態を再確認してください。") }
+        }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(
         primary = accent,
@@ -139,12 +166,23 @@ fun ModManagerApp(repository: FileRepository) {
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
-                    Page.HOME -> HomePage(files, { page = Page.FILES }, launchPicker)
+                    Page.HOME -> HomePage(
+                        files = files,
+                        gameStatus = gameStatus,
+                        onOpenFiles = { page = Page.FILES },
+                        onImport = launchPicker,
+                        onRefreshGame = { gameStatus = GameIntegration(context).checkInstalled() },
+                        onLaunchGame = launchGame
+                    )
                     Page.FILES -> FilesPage(
                         files = files,
                         search = search,
                         onSearch = { search = it },
                         onDelete = { pendingDelete = it },
+                        onExport = { file ->
+                            pendingExport = file
+                            exportPicker.launch(file.displayName)
+                        },
                         onExtract = { file ->
                             scope.launch {
                                 try {
@@ -176,8 +214,8 @@ fun ModManagerApp(repository: FileRepository) {
                     )
                     Page.PROFILES -> PlaceholderPage(
                         title = "プロファイル",
-                        description = "ゲーム環境ごとのMOD構成を保存・切り替える機能をPhase 4で追加します。",
-                        note = "現段階では設定データを変更しません。"
+                        description = "ゲーム環境ごとのMOD構成を保存・切り替える機能を次の段階で追加します。",
+                        note = "現在はファイル管理と静的メタデータ解析に対応しています。"
                     )
                     Page.SETTINGS -> SettingsPage(files.size)
                 }
@@ -193,8 +231,12 @@ fun ModManagerApp(repository: FileRepository) {
                     Button(onClick = {
                         pendingDelete = null
                         scope.launch {
-                            repository.deleteFile(target.id)
-                            snackbar.showSnackbar("ファイルを削除しました")
+                            try {
+                                repository.deleteFile(target.id)
+                                snackbar.showSnackbar("ファイルを削除しました")
+                            } catch (error: Exception) {
+                                snackbar.showSnackbar("削除に失敗しました：" + (error.message ?: "不明なエラー"))
+                            }
                         }
                     }) { Text("削除") }
                 },
@@ -207,7 +249,14 @@ fun ModManagerApp(repository: FileRepository) {
 }
 
 @Composable
-private fun HomePage(files: List<ImportedFile>, onOpenFiles: () -> Unit, onImport: () -> Unit) {
+private fun HomePage(
+    files: List<ImportedFile>,
+    gameStatus: GameInstallStatus,
+    onOpenFiles: () -> Unit,
+    onImport: () -> Unit,
+    onRefreshGame: () -> Unit,
+    onLaunchGame: () -> Unit
+) {
     val totalBytes = files.sumOf { it.sizeBytes }
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
@@ -218,7 +267,7 @@ private fun HomePage(files: List<ImportedFile>, onOpenFiles: () -> Unit, onImpor
             Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(24.dp)) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("MODファイルを、スマホで整理。", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text("外部ストレージやダウンロードからファイルを取り込み、アプリ内で安全に管理できます。", color = muted)
+                    Text("ファイルの取り込み、整理、静的情報の解析、バックアップ用の書き出しができます。", color = muted)
                     Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.UploadFile, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
@@ -233,36 +282,63 @@ private fun HomePage(files: List<ImportedFile>, onOpenFiles: () -> Unit, onImpor
                 MetricCard("使用容量", formatBytes(totalBytes), Modifier.weight(1f))
             }
         }
+        item { GameStatusCard(gameStatus, onRefreshGame, onLaunchGame) }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF7DD6C1))
                         Spacer(Modifier.width(8.dp))
-                        Text("実装済み機能 · Phase 1 / 2", fontWeight = FontWeight.Bold)
+                        Text("実装済み機能 · Phase 1 / 2 / 3", fontWeight = FontWeight.Bold)
                     }
-                    FeatureLine("ファイル選択・複数取り込み")
+                    FeatureLine("ファイル選択・複数取り込み・書き出し")
                     FeatureLine("SHA-256による重複チェック")
                     FeatureLine("ZIPの安全な展開")
-                    FeatureLine("APK / DLL / JSON / XMLの分類")
+                    FeatureLine("APK / DLL / JSON / XMLの分類と解析")
                     FeatureLine("ファイル一覧・検索・削除")
-                    FeatureLine("DLLのPE形式・CPU種別・.NET情報解析")
-                    FeatureLine("ZIP内のMODマニフェスト候補の解析")
-                    FeatureLine("APKのパッケージ・バージョン情報解析")
+                    FeatureLine("Among Usのインストール検出・バージョン確認・起動")
+                    FeatureLine("MODファイルのプラットフォーム注意表示")
                 }
             }
         }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF302B20)), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("重要：ゲームへの適用について", fontWeight = FontWeight.Bold, color = Color(0xFFFFD58A))
-                    Text("Androidでは、別アプリであるAmong Usの内部データを自由に変更できません。現在はファイル管理とメタデータ解析まで対応しています。MODの実行環境やゲームとの互換性は別途検証が必要です。", color = Color(0xFFE6D8BC), style = MaterialTheme.typography.bodySmall)
+                    Text("ゲームへの適用について", fontWeight = FontWeight.Bold, color = Color(0xFFFFD58A))
+                    Text("このアプリはAndroid版Among Usの起動とバージョン確認を行います。PC向けDLLの注入やゲーム内部データの改変は行いません。Androidでは他アプリの専用領域へのアクセスが制限されています。", color = Color(0xFFE6D8BC), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
         item {
             OutlinedButton(onClick = onOpenFiles, modifier = Modifier.fillMaxWidth()) { Text("ファイル一覧を開く") }
             Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun GameStatusCard(status: GameInstallStatus, onRefresh: () -> Unit, onLaunch: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Among Us 接続状態", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(if (status.installed) "Android版を検出しました" else "Android版が見つかりません", color = if (status.installed) Color(0xFF7DD6C1) else muted)
+                }
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Default.Refresh, contentDescription = "再確認", tint = accent)
+                }
+            }
+            if (status.installed) {
+                Text("パッケージ：" + GameIntegration.GAME_PACKAGE, color = muted, style = MaterialTheme.typography.bodySmall)
+                Text("バージョン：" + (status.versionName ?: "不明") + " (" + (status.versionCode ?: 0) + ")", style = MaterialTheme.typography.bodyMedium)
+                Button(onClick = onLaunch, modifier = Modifier.fillMaxWidth()) {
+                    Text("Among Usを起動")
+                }
+            } else {
+                Text("ゲームをインストールしたあと、右上の再確認ボタンを押してください。", color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Text("ゲームの起動のみ対応。MODの注入・内部ファイルの変更は行いません。", color = Color(0xFFFFD58A), style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -292,6 +368,7 @@ private fun FilesPage(
     search: String,
     onSearch: (String) -> Unit,
     onDelete: (ImportedFile) -> Unit,
+    onExport: (ImportedFile) -> Unit,
     onExtract: (ImportedFile) -> Unit
 ) {
     val filtered = files.filter {
@@ -316,7 +393,7 @@ private fun FilesPage(
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(filtered, key = { it.id }) { file ->
-                    FileCard(file, { onDelete(file) }, { onExtract(file) })
+                    FileCard(file, { onDelete(file) }, { onExport(file) }, { onExtract(file) })
                 }
                 item { Spacer(Modifier.height(12.dp)) }
             }
@@ -325,7 +402,7 @@ private fun FilesPage(
 }
 
 @Composable
-private fun FileCard(file: ImportedFile, onDelete: () -> Unit, onExtract: () -> Unit) {
+private fun FileCard(file: ImportedFile, onDelete: () -> Unit, onExport: () -> Unit, onExtract: () -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -347,15 +424,21 @@ private fun FileCard(file: ImportedFile, onDelete: () -> Unit, onExtract: () -> 
             Text("SHA-256  " + file.sha256.take(20) + "…", color = muted, style = MaterialTheme.typography.labelSmall)
             val dateText = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.JAPAN).format(Date(file.importedAt))
             Text("取り込み：" + dateText, color = muted, style = MaterialTheme.typography.labelSmall)
-            if (file.fileType == "ZIP") {
-                HorizontalDivider(color = Color(0xFF2B3852))
-                if (file.extractedPath != null) {
-                    Text("展開済み", color = Color(0xFF7DD6C1), style = MaterialTheme.typography.labelMedium)
-                } else {
-                    OutlinedButton(onClick = onExtract) {
-                        Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("ZIPを展開")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onExport) {
+                    Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("書き出す")
+                }
+                if (file.fileType == "ZIP") {
+                    if (file.extractedPath != null) {
+                        Text("展開済み", color = Color(0xFF7DD6C1), style = MaterialTheme.typography.labelMedium)
+                    } else {
+                        OutlinedButton(onClick = onExtract) {
+                            Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("ZIPを展開")
+                        }
                     }
                 }
             }
@@ -404,6 +487,7 @@ private fun ModManagementPage(
                             Text(if (analyzingFileId == file.id) "解析中…" else if (metadata == null) "解析" else "再解析")
                         }
                     }
+                    Text(platformNotice(file.fileType), color = Color(0xFFFFD58A), style = MaterialTheme.typography.bodySmall)
                     if (metadata != null) {
                         HorizontalDivider(color = Color(0xFF2B3852))
                         Text(metadata.modName ?: metadata.detectedFormat, fontWeight = FontWeight.Bold, color = accent)
@@ -441,6 +525,15 @@ private fun ModManagementPage(
     }
 }
 
+private fun platformNotice(fileType: String): String = when (fileType) {
+    "DLL" -> "Windows / PC向けDLLです。Android版Among Usには直接適用できません。"
+    "APK" -> "Androidアプリパッケージです。Among Us用MODかどうかは別途確認が必要です。"
+    "ZIP" -> "圧縮ファイルです。内部の構成を解析してから対応可否を判断してください。"
+    "JSON", "XML" -> "設定・マニフェスト候補です。読み取り成功はゲーム互換性を保証しません。"
+    "ARCHIVE" -> "この圧縮形式の内部解析にはまだ対応していません。"
+    else -> "対応プラットフォームは未確認です。"
+}
+
 @Composable
 private fun MetadataLine(label: String, value: String) {
     Row(verticalAlignment = Alignment.Top) {
@@ -473,14 +566,14 @@ private fun SettingsPage(fileCount: Int) {
         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Among Us MOD Manager")
-                Text("Version 0.2.0 · Phase 2", color = muted)
+                Text("Version 0.3.0 · Phase 3", color = muted)
                 Text("保存ファイル：" + fileCount + "件", color = muted)
                 HorizontalDivider(color = Color(0xFF2B3852))
                 Text("保存先：このアプリ専用の内部ストレージ", color = muted, style = MaterialTheme.typography.bodySmall)
-                Text("端末のファイル選択機能を使うため、ストレージ全体へのアクセス権限は要求しません。", color = muted, style = MaterialTheme.typography.bodySmall)
+                Text("ファイルの取り込みと書き出しにはAndroid標準のファイル選択機能を使います。", color = muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Text("今後の追加予定：バックアップ・復元、プロファイル、互換性情報、ログ。", color = muted)
+        Text("今後の追加予定：プロファイル、バックアップ・復元、互換性情報、ログ。", color = muted)
     }
 }
 
