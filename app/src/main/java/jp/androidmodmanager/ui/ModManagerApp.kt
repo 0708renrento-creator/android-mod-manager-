@@ -260,6 +260,31 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                                     analyzingFileId = null
                                 }
                             }
+                        },
+                        onAddDependencies = { fileIds ->
+                            val profileId = effectiveProfileId
+                            if (profileId == null) {
+                                scope.launch { snackbar.showSnackbar("先にプロファイルを作成してください。") }
+                            } else {
+                                scope.launch {
+                                    var added = 0
+                                    var failed = 0
+                                    fileIds.distinct().forEach { fileId ->
+                                        if (runCatching { repository.addFileToProfile(profileId, fileId) }.isSuccess) {
+                                            added++
+                                        } else {
+                                            failed++
+                                        }
+                                    }
+                                    val message = buildString {
+                                        append("依存MODをプロファイルに追加：")
+                                        append(added)
+                                        append("件")
+                                        if (failed > 0) append(" / 追加できなかったファイル " + failed + "件")
+                                    }
+                                    snackbar.showSnackbar(message)
+                                }
+                            }
                         }
                     )
                     Page.PROFILES -> ProfilesPage(
@@ -562,7 +587,8 @@ private fun ModManagementPage(
     profileFileIds: Set<String>,
     installedGameVersion: String?,
     analyzingFileId: String?,
-    onAnalyze: (ImportedFile) -> Unit
+    onAnalyze: (ImportedFile) -> Unit,
+    onAddDependencies: (List<String>) -> Unit
 ) {
     val candidates = files.filter { it.fileType in setOf("DLL", "ZIP", "APK", "JSON", "XML", "ARCHIVE") }
     LazyColumn(
@@ -584,7 +610,7 @@ private fun ModManagementPage(
             selectedFileIds = profileFileIds,
             installedGameVersion = installedGameVersion
         )
-        item { CompatibilitySummaryCard(profileName, diagnosticReport) }
+        item { CompatibilitySummaryCard(profileName, diagnosticReport, onAddDependencies) }
         if (candidates.isEmpty()) {
             item {
                 Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
@@ -644,7 +670,11 @@ private fun ModManagementPage(
 }
 
 @Composable
-private fun CompatibilitySummaryCard(profileName: String?, report: ProfileCompatibilityReport) {
+private fun CompatibilitySummaryCard(
+    profileName: String?,
+    report: ProfileCompatibilityReport,
+    onAddDependencies: (List<String>) -> Unit
+) {
     val stateLabel = when (report.state) {
         CompatibilityState.COMPATIBLE -> "互換性上の競合なし"
         CompatibilityState.INCOMPATIBLE -> "競合あり・適用不可"
@@ -664,6 +694,31 @@ private fun CompatibilitySummaryCard(profileName: String?, report: ProfileCompat
                 Text("対象 ${report.moduleCount}件", color = muted, style = MaterialTheme.typography.bodySmall)
                 Text("依存 ${report.dependencyCount}件", color = muted, style = MaterialTheme.typography.bodySmall)
                 Text("未解決 ${report.unresolvedDependencyCount}件", color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+            if (report.dependencySuggestions.isNotEmpty()) {
+                HorizontalDivider(color = Color(0xFF2B3852))
+                Text("端末内にある不足依存MOD", fontWeight = FontWeight.SemiBold)
+                report.dependencySuggestions.take(6).forEach { suggestion ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(suggestion.modName, color = accent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            suggestion.fileName + " · " + (suggestion.version ?: "バージョン不明") +
+                                " · 必要元 " + suggestion.requiredBy,
+                            color = muted,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+                if (report.dependencySuggestions.size > 6) {
+                    Text("ほか " + (report.dependencySuggestions.size - 6) + "件", color = muted, style = MaterialTheme.typography.labelSmall)
+                }
+                Button(
+                    onClick = { onAddDependencies(report.dependencySuggestions.map { it.fileId }) },
+                    enabled = profileName != null,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("不足依存MODをまとめてプロファイルに追加（" + report.dependencySuggestions.size + "件）")
+                }
             }
             if (report.loaderDeclarations.isNotEmpty()) {
                 Text("宣言ローダー：${report.loaderDeclarations.joinToString(" / ")}", color = muted, style = MaterialTheme.typography.bodySmall)

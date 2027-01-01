@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 7
+# Among Us MOD Manager (Android) — Phase 8
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -69,6 +69,14 @@ gradle --no-daemon :app:assembleDebug
 ```
 
 APK output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions runs JVM unit tests, assembles a debug APK, and uploads the APK artifact on push to `main`, pull request, or manual workflow dispatch.
+
+### Phase 8 — Dependency resolution
+- Distinguish a missing required dependency from one already imported into the local library but not yet included in the selected profile.
+- Recursively inspect available local dependency declarations, including transitive dependencies, with cycle protection.
+- Offer a one-action profile-add option only when exactly one local candidate satisfies the declared version constraint.
+- Never silently choose between ambiguous candidates; unknown or unsupported version syntax remains Unknown.
+- Support exact semantic versions, prerelease ordering, comparator sets, caret/tilde ranges, interval ranges, and x/* wildcards.
+- No database schema change is required; existing files, profiles, and analysis records are preserved.
 
 ## Important safety and platform limits
 

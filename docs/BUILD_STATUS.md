@@ -1,6 +1,6 @@
 # Build status and release notes
 
-Current source line: Phase 7 (0.7.0-phase7).
+Current source line: Phase 8 (0.8.0-phase8).
 
 ## Latest verified build
 - Result: **success**
@@ -29,6 +29,14 @@ Current source line: Phase 7 (0.7.0-phase7).
 - Automatic asset caching uses a separate WorkManager task with unmetered-network and storage-not-low constraints.
 - Insert-if-absent import transaction prevents duplicate rows during concurrent imports.
 - Room migration v5-to-v6 adds new tables and preference while retaining all existing files, profiles, and metadata.
+
+## Phase 8 — Dependency resolution
+- Local library lookup distinguishes missing dependencies from available-but-not-profiled dependencies.
+- Recursively finds transitive dependencies with a visited-file guard to prevent dependency cycles.
+- Offers profile insertion only for a single, locally present candidate whose version constraint is satisfied.
+- Ambiguous, unknown-version, and unsupported range cases are not auto-selected.
+- Supports exact versions, prerelease ordering, comparison sets, caret/tilde ranges, interval ranges, and x/* wildcards.
+- No database migration was required.
 
 ## Validation limitations
 - The latest source commit passed JVM unit tests, Debug APK assembly, and artifact upload.
