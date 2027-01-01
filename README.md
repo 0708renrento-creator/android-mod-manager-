@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 12
+# Among Us MOD Manager (Android) — Phase 13
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -123,3 +123,18 @@ Only backups created by this app are accepted. Restore limits: 10,000 items, 2 M
 
 ### What "PC MOD analysis" does and does not mean
 The app can identify the package layout and useful porting clues, but it cannot automatically convert an arbitrary compiled PC DLL into a working Android MOD. The source code, project files, target framework, Android-specific Among Us assemblies, native libraries, game version, redistribution permission, and launcher approval may all be relevant. Starlight's public Android builds restrict unapproved MODs; use only compatible and appropriately approved releases. The app still does not send arbitrary files into Starlight or activate uploaded files directly.
+
+
+### Phase 13 — Source-level Android port analysis and SNR workflow
+- Read a bounded sample of C# source, project, props, targets, and solution files inside imported ZIP archives; source text is never executed or stored as a new database field.
+- Detect actual Android source branches and APIs such as `ModHelpers.IsAndroid()`, `RuntimePlatform.Android`, `AndroidJava` / `AndroidJNI`, touch input, `Application.persistentDataPath`, and Android-suffixed AssetBundles.
+- Detect Windows-specific code paths and project target frameworks, plus external Among Us / BepInEx reference inputs such as `$(AmongUs)` and `$(Build)`.
+- Recognize the SuperNewRoles source layout and report its Android-specific code, Java bridge, Android AssetBundle, .NET target, and external game-reference requirements.
+- Provide a direct link to the official SNR Android installation instructions from the Starlight card.
+- Source analysis is bounded to 120 files and 3 MB per ZIP; the existing 64 MB total archive scan and 2 GB import protections remain in force.
+- No Room schema migration; all existing files, profiles, backups, and analysis records remain intact.
+
+### SNR source comparison result
+The SNR repository has actual Android-only source and assets: touch/right-stick handling, Android Unity/Java bridge code, Android-specific AssetBundles, and Android-sensitive Harmony initialization. Its main plugin project targets .NET 6 and consumes game/BepInEx references through external `$(AmongUs)` / `$(Build)` folders. The Windows-only SNRLauncher is a separate Tauri/Rust desktop installer and is not an Android launcher. A Windows release DLL cannot be made into an Android MOD by renaming it or changing its PE architecture field; the source must be built against the matching Android Among Us IL2CPP/BepInEx references, with Android platform code/assets intact.
+
+For SNR itself, an official Android-compatible release is already distributed through Starlight Explore. The app's guide button opens the official installation instructions. For other PC MODs, the source analyzer identifies porting work but does not claim that arbitrary code can be automatically converted, and it does not bypass Starlight's public approval process.

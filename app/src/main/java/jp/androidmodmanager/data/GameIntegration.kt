@@ -60,8 +60,13 @@ class GameIntegration(private val context: Context) {
     /** Opens the public Starlight launcher; the user chooses an available approved mod there. */
     fun launchStarlight(): Boolean = launchPackage(STARLIGHT_PACKAGE)
 
-    fun openStarlightStorePage(): Boolean = try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(STARLIGHT_STORE_URL))
+    fun openStarlightStorePage(): Boolean = openExternalUrl(STARLIGHT_STORE_URL)
+
+    /** Opens the official SNR Android installation guide. */
+    fun openSnrAndroidGuide(): Boolean = openExternalUrl(SNR_ANDROID_GUIDE_URL)
+
+    private fun openExternalUrl(url: String): Boolean = try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
         true
@@ -101,5 +106,7 @@ class GameIntegration(private val context: Context) {
         const val STARLIGHT_PACKAGE = "dev.allofus.starlight"
         const val STARLIGHT_STORE_URL =
             "https://play.google.com/store/apps/details?id=dev.allofus.starlight"
+        const val SNR_ANDROID_GUIDE_URL =
+            "https://wiki.supernewroles.com/Android%E7%89%88%E3%81%AE%E3%82%A4%E3%83%B3%E3%82%B9%E3%83%88%E3%83%BC%E3%83%AB%E6%96%B9%E6%B3%95"
     }
 }

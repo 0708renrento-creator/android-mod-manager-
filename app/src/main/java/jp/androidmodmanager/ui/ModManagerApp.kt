@@ -242,7 +242,8 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                             starlightStatus = integration.checkStarlightInstalled()
                         },
                         onLaunchGame = launchGame,
-                        onLaunchStarlight = launchStarlight
+                        onLaunchStarlight = launchStarlight,
+                        onOpenSnrGuide = { GameIntegration(context).openSnrAndroidGuide() }
                     )
                     Page.FILES -> FilesPage(
                         files = files,
@@ -410,7 +411,8 @@ private fun HomePage(
     onImport: () -> Unit,
     onRefreshGame: () -> Unit,
     onLaunchGame: () -> Unit,
-    onLaunchStarlight: () -> Unit
+    onLaunchStarlight: () -> Unit,
+    onOpenSnrGuide: () -> Unit
 ) {
     val totalBytes = files.sumOf { it.sizeBytes }
     LazyColumn(
@@ -438,14 +440,14 @@ private fun HomePage(
             }
         }
         item { GameStatusCard(gameStatus, onRefreshGame, onLaunchGame) }
-        item { StarlightStatusCard(starlightStatus, onLaunchStarlight) }
+        item { StarlightStatusCard(starlightStatus, onLaunchStarlight, onOpenSnrGuide) }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF7DD6C1))
                         Spacer(Modifier.width(8.dp))
-                        Text("実装済み機能 · Phase 1〜11", fontWeight = FontWeight.Bold)
+                        Text("実装済み機能 · Phase 1〜13", fontWeight = FontWeight.Bold)
                     }
                     FeatureLine("ファイル選択・複数取り込み・書き出し")
                     FeatureLine("SHA-256による重複チェック")
@@ -506,7 +508,11 @@ private fun GameStatusCard(status: GameInstallStatus, onRefresh: () -> Unit, onL
 }
 
 @Composable
-private fun StarlightStatusCard(status: ModLauncherStatus, onLaunch: () -> Unit) {
+private fun StarlightStatusCard(
+    status: ModLauncherStatus,
+    onLaunch: () -> Unit,
+    onOpenSnrGuide: () -> Unit
+) {
     Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -530,8 +536,11 @@ private fun StarlightStatusCard(status: ModLauncherStatus, onLaunch: () -> Unit)
             Button(onClick = onLaunch, modifier = Modifier.fillMaxWidth()) {
                 Text(if (status.installed) "Starlightを開く" else "Starlightの入手ページを開く")
             }
+            OutlinedButton(onClick = onOpenSnrGuide, modifier = Modifier.fillMaxWidth()) {
+                Text("SNRをStarlightで導入する手順")
+            }
             Text(
-                "Android向けに対応・承認されたMODをStarlight内で選択してください。PC専用DLLや未承認MODがこのボタンで読み込まれるわけではありません。",
+                "SNRにはAndroid専用コード・アセットがあります。PC用DLLを読み込ませるのではなく、公式のAndroid対応版をStarlightから選択してください。",
                 color = muted,
                 style = MaterialTheme.typography.labelSmall
             )
@@ -708,7 +717,7 @@ private fun ModManagementPage(
                         metadata.manifestPath?.let { MetadataLine("情報元", it) }
                         if (metadata.detectedComponents.isNotBlank()) {
                             Text("検出した内容", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
-                            metadata.detectedComponents.lines().take(14).forEach { line ->
+                            metadata.detectedComponents.lines().take(22).forEach { line ->
                                 Text("• " + line, color = muted, style = MaterialTheme.typography.bodySmall)
                             }
                         }

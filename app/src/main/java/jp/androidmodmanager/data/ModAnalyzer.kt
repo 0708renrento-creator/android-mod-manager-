@@ -72,6 +72,9 @@ class ModAnalyzer(private val context: Context) {
                 var scanLimitReached = false
                 var oversizedManifest = false
                 val archiveEntryNames = mutableListOf<String>()
+                val capturedSourceTexts = linkedMapOf<String, String>()
+                var sourceFilesCaptured = 0
+                var sourceBytesCaptured = 0
                 var dllCandidatesInspected = 0
                 ZipInputStream(BufferedInputStream(FileInputStream(file))).use { zip ->
                     while (true) {
@@ -100,11 +103,25 @@ class ModAnalyzer(private val context: Context) {
                         val isDllCandidate = baseName.endsWith(".dll") &&
                             dllCandidatesInspected < MAX_DLLS_TO_INSPECT
                         if (isDllCandidate) dllCandidatesInspected++
+                        val sourceExtension = baseName.substringAfterLast('.', "")
+                        val sourceBudget = (MAX_SOURCE_TOTAL_BYTES - sourceBytesCaptured).coerceAtLeast(0)
+                        val sourceFileLimit = when (sourceExtension) {
+                            "csproj", "props", "targets" -> MAX_PROJECT_SOURCE_BYTES
+                            "sln" -> MAX_SOLUTION_SOURCE_BYTES
+                            "cs" -> MAX_CSHARP_SOURCE_BYTES
+                            else -> 0
+                        }
+                        val isSourceCandidate = sourceFileLimit > 0 &&
+                            sourceFilesCaptured < MAX_SOURCE_FILES &&
+                            sourceBudget > 0
+                        val sourceCaptureLimit = minOf(sourceFileLimit, sourceBudget)
                         val captureLimit = when {
                             isManifest -> MAX_MANIFEST_BYTES + 1
                             isDllCandidate -> MAX_PE_BYTES
+                            isSourceCandidate -> sourceCaptureLimit
                             else -> 0
                         }
+                        if (isSourceCandidate) sourceFilesCaptured++
                         val captured = if (captureLimit > 0) ByteArrayOutputStream() else null
                         var entryBytes = 0L
                         val buffer = ByteArray(8 * 1024)
@@ -150,10 +167,16 @@ class ModAnalyzer(private val context: Context) {
                                 warnings += "ZIP内DLLの形式を検出しましたが、Android上での実行互換性は未確認です。"
                             }
                         }
+                        if (isSourceCandidate && captured != null) {
+                            val sourceBytes = captured.toByteArray()
+                            sourceBytesCaptured += sourceBytes.size
+                            capturedSourceTexts[name] = sourceBytes.toString(Charsets.UTF_8)
+                        }
                         zip.closeEntry()
                     }
                 }
                 val packageReport = DesktopModPackageAnalyzer.inspect(archiveEntryNames)
+                val sourceReport = SourcePortabilityAnalyzer.inspect(archiveEntryNames, capturedSourceTexts)
                 packageReport.windowsMarkers.forEach { components += "PC package marker: " + it }
                 packageReport.androidAbiLibraries.take(12).forEach {
                     components += "Android ABI library: " + it
@@ -175,6 +198,23 @@ class ModAnalyzer(private val context: Context) {
                 }
                 if (packageReport.hasSourceForPorting) {
                     warnings += "C#ソースまたはプロジェクトファイルを検出しました。ライセンスと作者の許可を確認したうえで、Android向け移植の検討材料にできます。"
+                }
+                sourceReport.projectTargets.forEach { components += "Source target framework: " + it }
+                sourceReport.androidCodeMarkers.forEach { components += "Android source adaptation: " + it }
+                sourceReport.androidAssetPaths.forEach { components += "Android asset: " + it }
+                sourceReport.androidBridgePaths.forEach { components += "Android Java bridge: " + it }
+                sourceReport.externalGameReferenceMarkers.forEach { components += "Game build reference: " + it }
+                sourceReport.windowsCodeMarkers.forEach { components += "Windows-specific source: " + it }
+                if (sourceReport.isSuperNewRolesSource) {
+                    components += "Source project signature: SuperNewRoles"
+                    warnings += "SuperNewRolesのソース構成を検出しました。Android専用コード・AssetBundle・Java Bridgeを確認したうえで、対象Android版Among UsのIL2CPP/BepInEx参照を使ったビルドが必要です。"
+                }
+                sourceReport.notes.forEach { warnings += it }
+                if (sourceFilesCaptured >= MAX_SOURCE_FILES) {
+                    warnings += "ソースコードの読み取りは安全上の上限（${MAX_SOURCE_FILES}ファイル）に達しました。"
+                }
+                if (sourceBytesCaptured >= MAX_SOURCE_TOTAL_BYTES) {
+                    warnings += "ソースコードの読み取りは安全上の合計容量上限（3MB）に達しました。"
                 }
                 if (dllCandidatesInspected >= MAX_DLLS_TO_INSPECT) {
                     warnings += "DLLの詳細ヘッダー解析は安全上の上限（${MAX_DLLS_TO_INSPECT}件）に達しました。"
@@ -531,6 +571,11 @@ class ModAnalyzer(private val context: Context) {
     companion object {
         private const val MAX_PE_BYTES = 2 * 1024 * 1024
         private const val MAX_DLLS_TO_INSPECT = 16
+        private const val MAX_SOURCE_FILES = 120
+        private const val MAX_CSHARP_SOURCE_BYTES = 96 * 1024
+        private const val MAX_PROJECT_SOURCE_BYTES = 192 * 1024
+        private const val MAX_SOLUTION_SOURCE_BYTES = 64 * 1024
+        private const val MAX_SOURCE_TOTAL_BYTES = 3 * 1024 * 1024
         private const val MAX_MANIFEST_BYTES = 512 * 1024
         private const val MAX_TOTAL_METADATA_BYTES = 2 * 1024 * 1024
         private const val MAX_ZIP_SCAN_BYTES = 64L * 1024L * 1024L
