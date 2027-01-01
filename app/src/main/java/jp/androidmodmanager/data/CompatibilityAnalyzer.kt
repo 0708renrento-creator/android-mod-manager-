@@ -98,15 +98,34 @@ object CompatibilityAnalyzer {
         candidates.forEach { file ->
             val metadata = metadataById[file.id] ?: return@forEach
             val format = metadata.detectedFormat.lowercase(Locale.ROOT)
-            val hasWindowsDll = file.fileType.equals("DLL", true) ||
+            val hasDllContent = file.fileType.equals("DLL", true) ||
                 format.contains("windows pe") ||
                 metadata.detectedComponents.contains(".dll", ignoreCase = true)
-            if (hasWindowsDll) {
+            val hasNativeWindowsBinary = metadata.managedAssembly == false ||
+                metadata.detectedComponents.contains("Native PE DLL:", ignoreCase = true)
+            val hasManagedAssembly = metadata.managedAssembly == true ||
+                metadata.detectedComponents.contains("Managed DLL:", ignoreCase = true)
+
+            if (hasDllContent && hasNativeWindowsBinary) {
                 issues += CompatibilityIssue(
                     DiagnosticLevel.BLOCKING,
-                    "Android非対応のWindowsバイナリ",
-                    "「${file.displayName}」にWindows PE/DLLが含まれています。Android用ランタイム互換性は確認できないため、このプロファイルを適用可能とは判定しません。",
-                    metadata.architecture ?: "Windows PE/DLL"
+                    "WindowsネイティブDLLはAndroid非対応",
+                    "「" + file.displayName + "」にWindows向けネイティブPE/DLLが含まれています。Android版Among Usでは使用できません。",
+                    metadata.architecture ?: "Windows native PE"
+                )
+            } else if (hasDllContent && hasManagedAssembly) {
+                issues += CompatibilityIssue(
+                    DiagnosticLevel.UNKNOWN,
+                    "Android向けMODビルドの確認が必要",
+                    "「" + file.displayName + "」は.NET DLLとして検出されました。AnyCPU形式だけではAndroid対応を証明できません。Among Us Android用アセンブリ・Android向け実装・Starlight側の承認状態を確認するまで、動作可能とは判定しません。",
+                    metadata.architecture ?: "Managed .NET assembly"
+                )
+            } else if (hasDllContent) {
+                issues += CompatibilityIssue(
+                    DiagnosticLevel.UNKNOWN,
+                    "DLLの実行互換性を確認できません",
+                    "「" + file.displayName + "」のDLL種別を確定できません。PC用DLLまたはAndroid非対応の可能性があるため、動作可能とは判定しません。",
+                    metadata.architecture ?: "Unknown DLL format"
                 )
             }
 
