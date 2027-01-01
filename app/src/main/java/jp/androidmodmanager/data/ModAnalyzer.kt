@@ -71,7 +71,8 @@ class ModAnalyzer(private val context: Context) {
                 var metadataBytes = 0
                 var scanLimitReached = false
                 var oversizedManifest = false
-                var dllInspected = false
+                val archiveEntryNames = mutableListOf<String>()
+                var dllCandidatesInspected = 0
                 ZipInputStream(BufferedInputStream(FileInputStream(file))).use { zip ->
                     while (true) {
                         val entry = zip.nextEntry ?: break
@@ -83,6 +84,7 @@ class ModAnalyzer(private val context: Context) {
                         }
 
                         val name = entry.name.replace('\\', '/')
+                        archiveEntryNames += name
                         val baseName = name.substringAfterLast('/').lowercase(Locale.ROOT)
                         when {
                             baseName.endsWith(".dll") -> components += "DLL: $name"
@@ -95,7 +97,9 @@ class ModAnalyzer(private val context: Context) {
                             gameVersion == null || loader == null || modId == null ||
                             dependenciesJson == "[]" || components.none { it.startsWith("Declared conflict: ") }
                         val isManifest = needsMoreMetadata && baseName in JSON_MANIFEST_NAMES + XML_MANIFEST_NAMES
-                        val isDllCandidate = !dllInspected && baseName.endsWith(".dll")
+                        val isDllCandidate = baseName.endsWith(".dll") &&
+                            dllCandidatesInspected < MAX_DLLS_TO_INSPECT
+                        if (isDllCandidate) dllCandidatesInspected++
                         val captureLimit = when {
                             isManifest -> MAX_MANIFEST_BYTES + 1
                             isDllCandidate -> MAX_PE_BYTES
@@ -136,11 +140,11 @@ class ModAnalyzer(private val context: Context) {
                             }
                         }
                         if (isDllCandidate && captured != null) {
-                            dllInspected = true
                             val pe = inspectPe(captured.toByteArray())
                             if (pe.isPe) {
                                 if (architecture == null) architecture = pe.architecture
-                                if (managedAssembly == null) managedAssembly = pe.managed
+                                if (pe.managed == false) managedAssembly = false
+                                else if (managedAssembly == null) managedAssembly = pe.managed
                                 components += if (pe.managed == true) "Managed DLL: $name" else "Native PE DLL: $name"
                                 if (pe.architecture != null) components += "DLL architecture: ${pe.architecture}"
                                 warnings += "ZIP内DLLの形式を検出しましたが、Android上での実行互換性は未確認です。"
@@ -148,6 +152,32 @@ class ModAnalyzer(private val context: Context) {
                         }
                         zip.closeEntry()
                     }
+                }
+                val packageReport = DesktopModPackageAnalyzer.inspect(archiveEntryNames)
+                packageReport.windowsMarkers.forEach { components += "PC package marker: " + it }
+                packageReport.androidAbiLibraries.take(12).forEach {
+                    components += "Android ABI library: " + it
+                }
+                packageReport.csharpSourceFiles.take(12).forEach {
+                    components += "C# source: " + it
+                }
+                packageReport.projectFiles.take(12).forEach {
+                    components += "C# project: " + it
+                }
+                if (packageReport.looksLikePcPackage) {
+                    warnings += "PC版MODの配布構成を示すファイルを検出しました。PC用ファイルをAndroidで直接実行することはできません。"
+                }
+                if (packageReport.hasAndroidNativePayload) {
+                    warnings += "Android ABI向けネイティブライブラリを検出しましたが、Among Us Android・ローダー・ゲーム版への対応までは証明されません。"
+                }
+                if (packageReport.looksLikePcPackage && packageReport.hasAndroidNativePayload) {
+                    warnings += "PC用とAndroid用の部品が混在している可能性があります。MOD本体と依存ライブラリを個別に確認してください。"
+                }
+                if (packageReport.hasSourceForPorting) {
+                    warnings += "C#ソースまたはプロジェクトファイルを検出しました。ライセンスと作者の許可を確認したうえで、Android向け移植の検討材料にできます。"
+                }
+                if (dllCandidatesInspected >= MAX_DLLS_TO_INSPECT) {
+                    warnings += "DLLの詳細ヘッダー解析は安全上の上限（${MAX_DLLS_TO_INSPECT}件）に達しました。"
                 }
                 components += "Archive entries scanned: $count"
                 if (scanLimitReached) warnings += "安全のため、ZIPの展開解析量を64MBで打ち切りました。"
@@ -500,6 +530,7 @@ class ModAnalyzer(private val context: Context) {
 
     companion object {
         private const val MAX_PE_BYTES = 2 * 1024 * 1024
+        private const val MAX_DLLS_TO_INSPECT = 16
         private const val MAX_MANIFEST_BYTES = 512 * 1024
         private const val MAX_TOTAL_METADATA_BYTES = 2 * 1024 * 1024
         private const val MAX_ZIP_SCAN_BYTES = 64L * 1024L * 1024L

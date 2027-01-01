@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 11
+# Among Us MOD Manager (Android) — Phase 12
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -111,3 +111,15 @@ This app manages files and reads descriptive metadata only. It does not execute 
 ## Backup limits
 
 Only backups created by this app are accepted. Restore limits: 10,000 items, 2 MB manifest, and 2 GB total extracted file data.
+
+
+### Phase 12 — PC MOD package inspection and Android-porting clues
+- Inspect ZIP entry paths for common Windows mod package indicators such as BepInEx/Plugins, UnityDoorstop configuration, Windows bootstrapper files, Windows executables, and Windows runtime folders.
+- Inspect up to 16 DLL headers per archive within the existing bounded ZIP scan, and preserve a Windows-native DLL finding even when other managed DLLs are also present.
+- Detect Android ABI native-library paths (arm64-v8a, armeabi-v7a, x86_64, and x86) without treating their presence as proof that the mod runs on Among Us Android.
+- Detect C# source and project files so a developer can review whether an Android port is realistically possible.
+- Report all findings as read-only evidence; no archive entry is executed, extracted automatically, transformed, or injected into the game.
+- No Room schema migration; existing imported files, profiles, backups, and analysis records are preserved.
+
+### What "PC MOD analysis" does and does not mean
+The app can identify the package layout and useful porting clues, but it cannot automatically convert an arbitrary compiled PC DLL into a working Android MOD. The source code, project files, target framework, Android-specific Among Us assemblies, native libraries, game version, redistribution permission, and launcher approval may all be relevant. Starlight's public Android builds restrict unapproved MODs; use only compatible and appropriately approved releases. The app still does not send arbitrary files into Starlight or activate uploaded files directly.

@@ -662,7 +662,7 @@ private fun ModManagementPage(
             Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("MODファイル解析", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("DLLのPE形式・CPU種別・.NET情報、ZIP内のマニフェスト候補、APKのパッケージ情報などを読み取ります。", color = muted)
+                    Text("DLLのPE形式・CPU種別・.NET情報に加え、ZIP内のPC用ローダー構成、Windows専用部品、Android用ネイティブライブラリ、C#ソースの有無も確認します。", color = muted)
                     Text("解析は情報の読み取りだけです。ファイルの実行・インストール・ゲームへの注入は行いません。", color = Color(0xFFFFD58A), style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -708,7 +708,7 @@ private fun ModManagementPage(
                         metadata.manifestPath?.let { MetadataLine("情報元", it) }
                         if (metadata.detectedComponents.isNotBlank()) {
                             Text("検出した内容", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
-                            metadata.detectedComponents.lines().take(8).forEach { line ->
+                            metadata.detectedComponents.lines().take(14).forEach { line ->
                                 Text("• " + line, color = muted, style = MaterialTheme.typography.bodySmall)
                             }
                         }
@@ -1038,7 +1038,7 @@ private fun SettingsPage(fileCount: Int) {
         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Among Us MOD Manager")
-                Text("Version 0.11.0 · Phase 11", color = muted)
+                Text("Version 0.12.0 · Phase 12", color = muted)
                 Text("保存ファイル：" + fileCount + "件", color = muted)
                 HorizontalDivider(color = Color(0xFF2B3852))
                 Text("保存先：このアプリ専用の内部ストレージ", color = muted, style = MaterialTheme.typography.bodySmall)
