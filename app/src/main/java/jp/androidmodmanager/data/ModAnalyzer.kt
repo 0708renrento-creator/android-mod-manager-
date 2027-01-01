@@ -428,8 +428,7 @@ class ModAnalyzer(private val context: Context) {
                 event = parser.next()
             }
             if (dependencies.length() > 0) found["dependenciesJson"] = dependencies.toString()
-            if (conflicts.isNotEmpty()) found["conflicts"] = conflicts.joinToString("
-")
+            if (conflicts.isNotEmpty()) found["conflicts"] = conflicts.joinToString("\n")
             found
         } catch (_: Exception) {
             emptyMap()
