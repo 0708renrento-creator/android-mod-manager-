@@ -2,14 +2,23 @@
 
 Current source line: Phase 5 (0.5.0-phase5).
 
-## CI build
+## Latest verified build
+- Result: **success**
+- Source commit: `eb8523b968e3a7788c86a2c97d82e752ebb442f7`
+- GitHub Actions run: [53153911763](https://github.com/0708renrento-creator/android-mod-manager-/actions/runs/53153911763)
+- Checks: JVM unit tests, Debug APK assembly, and artifact upload all passed.
+- APK artifact: `android-mod-manager-debug-apk`
+- APK size: 16,662,588 bytes
+- APK SHA-256: `abcb69dc5480e92815eb80dea8d54ef6cc63bee429a9b838f0623f02b3f2a99f`
+- Package version: `0.5.0-phase5` (Debug build)
+
+## Build configuration
 - Workflow: `.github/workflows/android-build.yml`
 - JDK: 17
 - Gradle: 8.9
 - Android compile SDK: 35
 - Required SDK packages: `platform-tools`, `platforms;android-35`, and `build-tools;35.0.0`
 - Output: `app/build/outputs/apk/debug/app-debug.apk`
-- GitHub Actions artifact: `android-mod-manager-debug-apk`
 - Unit tests run before APK assembly; failed tests prevent artifact upload.
 
 ## Phase 1
@@ -37,10 +46,10 @@ Current source line: Phase 5 (0.5.0-phase5).
 - Diagnose known game-version mismatch, duplicate MOD identity, conflicting loader declarations, missing required dependencies, and dependency version mismatch.
 - Distinguish Compatible, Incompatible, and Unknown; optional dependencies produce warnings.
 - Room database v3-to-v4 migration adds MOD ID and dependency metadata while preserving existing records.
-- Add JVM unit tests for unknown metadata, Windows DLL incompatibility, loader conflicts, missing/optional dependencies, and game-version mismatch.
+- JVM unit tests cover missing metadata, Windows DLL incompatibility, loader conflicts, required/optional dependencies, and game-version mismatch.
 
-## Validation status
-- Phase 5 GitHub Actions build and unit-test result: pending.
-- No physical-device UI test or actual Phase 4 database migration test has been performed.
-- The app does not install or execute imported APK/DLL files, modify Among Us private storage, or inject code.
+## Validation limitations
+- Successful compilation and JVM unit tests do not replace physical-device testing.
+- Installation, real v3 database migration on an existing device, backup/restore operations on device, and app behavior across Android versions have not been physically verified.
 - Compatibility diagnostics inspect declared metadata only; a clean report is not a runtime guarantee.
+- The app does not install or execute imported APK/DLL files, modify Among Us private storage, or inject code.
