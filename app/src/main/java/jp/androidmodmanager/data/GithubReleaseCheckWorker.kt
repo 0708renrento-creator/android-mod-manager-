@@ -10,26 +10,21 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 
+/** Lightweight release metadata checks run whenever a network is available. */
 class GithubReleaseCheckWorker(
     appContext: Context,
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
-        val database = AppDatabase.getInstance(applicationContext)
-        val dao = database.importedFileDao()
+        val dao = AppDatabase.getInstance(applicationContext).importedFileDao()
         val manager = GithubRepositoryManager(applicationContext, dao)
         val sources = dao.getGithubSources()
         if (sources.isEmpty()) return Result.success()
 
         var succeeded = 0
         sources.forEach { source ->
-            val refreshed = runCatching { manager.refreshRepository(source.fullName) }.getOrNull()
-            if (refreshed != null && refreshed.lastError == null) {
-                succeeded++
-                if (refreshed.autoCacheEnabled) {
-                    runCatching { manager.autoCacheLatestReleaseAssets(refreshed.fullName) }
-                }
-            }
+            val updated = runCatching { manager.refreshRepository(source.fullName) }.getOrNull()
+            if (updated != null && updated.lastError == null) succeeded++
         }
         return if (succeeded > 0) Result.success() else Result.retry()
     }

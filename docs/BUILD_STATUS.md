@@ -22,8 +22,8 @@ Current source line: Phase 7 (0.7.0-phase7).
 ## Phase 7 changes
 - Per-repository automatic release asset caching, disabled by default.
 - Only valid GitHub SHA-256-verified ZIP assets are eligible.
-- Limits: 200 MB per asset, 3 assets / 400 MB per run, 1 GB GitHub-import storage cap.
-- Persisted cache history avoids repeated downloads of the same source release asset.
+- Limits: 200 MB per asset, 3 assets / 400 MB per repository run, 1 GB GitHub-import storage cap.
+- Persisted cache history avoids repeated downloads of the same source release asset. Automatic asset caching uses a separate WorkManager task with unmetered-network and storage-not-low constraints.
 - Insert-if-absent import transaction prevents duplicate rows during concurrent imports.
 - Room migration v5-to-v6 adds new tables and preference while retaining all existing files, profiles, and metadata.
 

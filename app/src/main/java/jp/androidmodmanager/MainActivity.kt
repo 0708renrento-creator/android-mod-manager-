@@ -17,6 +17,7 @@ class MainActivity : ComponentActivity() {
         val repository = FileRepository(applicationContext, dao)
         val githubManager = GithubRepositoryManager(applicationContext, dao)
         GithubReleaseCheckWorker.schedule(applicationContext)
+        GithubAssetCacheWorker.schedule(applicationContext)
         setContent {
             ModManagerApp(repository = repository, githubManager = githubManager)
         }

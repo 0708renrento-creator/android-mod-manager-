@@ -53,12 +53,12 @@ Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storag
 ### Phase 7 — Safe automatic release caching
 - Automatic caching is **OFF by default** and controlled separately for each repository.
 - Only ZIP assets with a valid GitHub-published SHA-256 digest are eligible for automatic caching.
-- Each automatic asset is limited to 200 MB; one work run is limited to 3 assets / 400 MB; GitHub-origin stored files are capped at 1 GB.
+- Each automatic asset is limited to 200 MB; one processing run per repository is limited to 3 assets / 400 MB; GitHub-origin stored files are capped at 1 GB.
 - Asset IDs, release tags, hashes, and verification state are recorded so the same asset is not repeatedly downloaded.
 - A failed download is not marked complete, so a later scheduled run can retry it.
 - Concurrent duplicate-hash imports use an insert-if-absent transaction to avoid duplicate database rows.
 - Room database migration v5 to v6 adds the per-repository preference and release-asset download history without clearing existing data.
-- Automatic caching never executes or installs downloaded files and never applies them to Among Us.
+- Automatic caching runs only on unmetered networks when Android reports storage is not low. Lightweight update checks remain available on connected networks. Caching never executes or installs downloaded files and never applies them to Among Us.
 
 ## Build
 

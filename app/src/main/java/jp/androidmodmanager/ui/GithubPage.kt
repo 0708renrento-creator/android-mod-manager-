@@ -101,16 +101,13 @@ fun GithubPage(manager: GithubRepositoryManager) {
         }
     }
 
-    fun refreshAndMaybeCache(fullName: String) {
+    fun refreshOnly(fullName: String) {
         scope.launch {
             busy = true
             try {
                 val refreshed = manager.refreshRepository(fullName)
                 status = if (refreshed.lastError != null) {
                     "更新確認に失敗しました：" + refreshed.lastError
-                } else if (refreshed.autoCacheEnabled) {
-                    val result = manager.autoCacheLatestReleaseAssets(fullName)
-                    "更新確認・自動保存完了：新規 ${result.downloadedCount}件 / 重複 ${result.duplicateCount}件 / 対象外・保留 ${result.skippedCount}件"
                 } else {
                     "更新確認しました：" + fullName
                 }
@@ -247,17 +244,16 @@ fun GithubPage(manager: GithubRepositoryManager) {
                         scope.launch {
                             busy = true
                             try {
-                                var newlyCached = 0
-                                var skipped = 0
+                                var failed = 0
                                 for (source in sources) {
                                     val refreshed = manager.refreshRepository(source.fullName)
-                                    if (refreshed.lastError == null && refreshed.autoCacheEnabled) {
-                                        val result = manager.autoCacheLatestReleaseAssets(source.fullName)
-                                        newlyCached += result.downloadedCount
-                                        skipped += result.skippedCount
-                                    }
+                                    if (refreshed.lastError != null) failed++
                                 }
-                                status = "すべて更新確認：自動保存 ${newlyCached}件 / 対象外・保留 ${skipped}件"
+                                status = if (failed == 0) {
+                                    "すべてのリポジトリの更新確認が完了しました。"
+                                } else {
+                                    "更新確認は完了しましたが、${failed}件のリポジトリで取得エラーがありました。"
+                                }
                             } catch (error: Exception) {
                                 status = "更新確認に失敗しました：" + (error.message ?: "不明なエラー")
                             } finally {
@@ -294,7 +290,7 @@ fun GithubPage(manager: GithubRepositoryManager) {
                             Text("更新あり", color = Color(0xFF7DD6C1), fontWeight = FontWeight.Bold)
                         }
                         IconButton(
-                            onClick = { refreshAndMaybeCache(source.fullName) },
+                            onClick = { refreshOnly(source.fullName) },
                             enabled = !busy
                         ) { Icon(Icons.Default.Refresh, contentDescription = "更新確認") }
                         IconButton(onClick = {
@@ -326,7 +322,7 @@ fun GithubPage(manager: GithubRepositoryManager) {
                         )
                     }
                     Text(
-                        "自動保存の対象：SHA-256公表済みZIPのみ。1ファイル200MB以下、1回最大3件・400MB、GitHub取得ファイルの保存合計は最大1GBです。上限に達した場合は既存ファイルを整理してください。実行・ゲームへの適用はしません。",
+                        "自動保存の対象：SHA-256公表済みZIPのみ。1ファイル200MB以下、リポジトリごとに1回最大3件・400MB、保存合計は最大1GBです。Wi-Fi等の従量制でない接続かつストレージに余裕があるときだけ自動取得します。",
                         color = githubMuted,
                         style = MaterialTheme.typography.labelSmall
                     )
@@ -412,7 +408,7 @@ fun GithubPage(manager: GithubRepositoryManager) {
 
         item {
             Text(
-                "更新確認はネットワーク接続時に約6時間間隔で実行します。自動保存はリポジトリごとに有効化した場合だけ動作します。SHA-256未公表・非ZIP・サイズ上限超過のファイルは自動取得しません。",
+                "更新確認はネットワーク接続時に約6時間間隔で実行します。自動保存はリポジトリごとに有効化した場合だけ、従量制でないネットワーク接続かつストレージに余裕がある場合に約6時間間隔で動作します。SHA-256未公表・非ZIP・サイズ上限超過のファイルは自動取得しません。",
                 color = githubMuted,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(vertical = 10.dp)

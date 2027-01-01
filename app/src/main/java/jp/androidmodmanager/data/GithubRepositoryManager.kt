@@ -101,7 +101,9 @@ class GithubRepositoryManager(
             var downloadedCount = 0
             var duplicateCount = 0
             var skippedCount = 0
-            var bytesThisRun = 0L
+            var attemptedCount = 0
+            var attemptedBytes = 0L
+            var newlyStoredBytes = 0L
             var totalCachedBytes = dao.getGithubImportedBytes()
 
             for (asset in release.assets) {
@@ -114,14 +116,16 @@ class GithubRepositoryManager(
                 }
                 if (!GithubAutoCachePolicy.canDownload(
                         asset,
-                        downloadedCount + duplicateCount,
-                        bytesThisRun,
+                        attemptedCount,
+                        attemptedBytes,
                         totalCachedBytes
                     )
                 ) {
                     skippedCount++
                     continue
                 }
+                attemptedCount++
+                attemptedBytes += asset.sizeBytes
                 val result = try {
                     importReleaseAsset(source, release, asset)
                 } catch (_: Exception) {
@@ -132,7 +136,7 @@ class GithubRepositoryManager(
                     duplicateCount++
                 } else {
                     downloadedCount++
-                    bytesThisRun += asset.sizeBytes
+                    newlyStoredBytes += asset.sizeBytes
                     totalCachedBytes = dao.getGithubImportedBytes()
                 }
             }
@@ -140,7 +144,7 @@ class GithubRepositoryManager(
                 downloadedCount = downloadedCount,
                 duplicateCount = duplicateCount,
                 skippedCount = skippedCount,
-                downloadedBytes = bytesThisRun
+                downloadedBytes = newlyStoredBytes
             )
         }
 
