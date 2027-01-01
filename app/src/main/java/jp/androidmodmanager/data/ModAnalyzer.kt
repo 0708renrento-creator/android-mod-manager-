@@ -1,0 +1,374 @@
+package jp.androidmodmanager.data
+
+import android.content.Context
+import android.os.Build
+import android.util.Xml
+import org.json.JSONArray
+import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.BufferedInputStream
+import java.io.FileInputStream
+import java.util.Locale
+import java.util.zip.ZipInputStream
+
+/** Reads descriptive metadata only. It never loads or executes content from imported files. */
+class ModAnalyzer(private val context: Context) {
+    fun analyze(source: ImportedFile): ModMetadata {
+        val file = File(source.storedPath)
+        require(file.isFile) { "元ファイルが見つかりません" }
+
+        var format = source.fileType
+        var manifestPath: String? = null
+        var modName: String? = null
+        var version: String? = null
+        var author: String? = null
+        var gameVersion: String? = null
+        var loader: String? = null
+        var architecture: String? = null
+        var managedAssembly: Boolean? = null
+        val components = linkedSetOf<String>()
+        val warnings = linkedSetOf<String>()
+
+        fun absorb(values: Map<String, String>) {
+            if (modName == null) modName = values["name"]
+            if (version == null) version = values["version"]
+            if (author == null) author = values["author"]
+            if (gameVersion == null) gameVersion = values["gameVersion"]
+            if (loader == null) loader = values["loader"]
+        }
+
+        when (source.fileType) {
+            "DLL" -> {
+                format = "Windows PE / DLL"
+                val pe = inspectPe(readPrefix(file, MAX_PE_BYTES))
+                architecture = pe.architecture
+                managedAssembly = pe.managed
+                if (!pe.isPe) warnings += "有効なWindows PEヘッダーを確認できませんでした。拡張子だけではDLL形式を確定できません。"
+                if (pe.isPe && pe.managed == true) {
+                    components += ".NET / CLR managed assembly"
+                    warnings += "これは.NETアセンブリとして識別されましたが、Androidで実行できることを意味しません。"
+                } else if (pe.isPe) {
+                    components += "Native Windows PE binary"
+                    warnings += "Windows向けネイティブDLLです。Androidでの実行互換性は確認されていません。"
+                }
+                if (architecture != null) components += "Architecture: $architecture"
+            }
+            "ZIP" -> {
+                format = "ZIP archive"
+                var count = 0
+                var expandedBytes = 0L
+                var metadataBytes = 0
+                var scanLimitReached = false
+                var oversizedManifest = false
+                var dllInspected = false
+                ZipInputStream(BufferedInputStream(FileInputStream(file))).use { zip ->
+                    while (true) {
+                        val entry = zip.nextEntry ?: break
+                        count++
+                        require(count <= MAX_ARCHIVE_ENTRIES) { "ZIP内の項目数が解析上限を超えています" }
+                        if (entry.isDirectory) {
+                            zip.closeEntry()
+                            continue
+                        }
+
+                        val name = entry.name.replace('\\', '/')
+                        val baseName = name.substringAfterLast('/').lowercase(Locale.ROOT)
+                        when {
+                            baseName.endsWith(".dll") -> components += "DLL: $name"
+                            baseName.endsWith(".so") -> components += "Native library: $name"
+                            baseName.endsWith(".json") -> components += "JSON: $name"
+                            baseName.endsWith(".xml") -> components += "XML: $name"
+                        }
+
+                        val needsMoreMetadata = modName == null || version == null || author == null || gameVersion == null || loader == null
+                        val isManifest = needsMoreMetadata && baseName in JSON_MANIFEST_NAMES + XML_MANIFEST_NAMES
+                        val isDllCandidate = !dllInspected && baseName.endsWith(".dll")
+                        val captureLimit = when {
+                            isManifest -> MAX_MANIFEST_BYTES + 1
+                            isDllCandidate -> MAX_PE_BYTES
+                            else -> 0
+                        }
+                        val captured = if (captureLimit > 0) ByteArrayOutputStream() else null
+                        var entryBytes = 0L
+                        val buffer = ByteArray(8 * 1024)
+                        while (true) {
+                            val read = zip.read(buffer)
+                            if (read < 0) break
+                            if (read == 0) continue
+                            entryBytes += read
+                            expandedBytes += read
+                            if (expandedBytes > MAX_ZIP_SCAN_BYTES) {
+                                scanLimitReached = true
+                                break
+                            }
+                            if (captured != null && captured.size() < captureLimit) {
+                                val amount = minOf(read, captureLimit - captured.size())
+                                captured.write(buffer, 0, amount)
+                            }
+                            if (isManifest && entryBytes > MAX_MANIFEST_BYTES) {
+                                oversizedManifest = true
+                                break
+                            }
+                        }
+                        if (scanLimitReached || oversizedManifest) break
+
+                        if (isManifest && captured != null) {
+                            val bytes = captured.toByteArray()
+                            metadataBytes += bytes.size
+                            require(metadataBytes <= MAX_TOTAL_METADATA_BYTES) { "解析対象メタデータの合計サイズが上限を超えています" }
+                            val parsed = if (baseName.endsWith(".xml")) parseXml(bytes) else parseJson(bytes)
+                            if (parsed.isNotEmpty()) {
+                                if (manifestPath == null) manifestPath = name
+                                absorb(parsed)
+                            }
+                        }
+                        if (isDllCandidate && captured != null) {
+                            dllInspected = true
+                            val pe = inspectPe(captured.toByteArray())
+                            if (pe.isPe) {
+                                if (architecture == null) architecture = pe.architecture
+                                if (managedAssembly == null) managedAssembly = pe.managed
+                                components += if (pe.managed == true) "Managed DLL: $name" else "Native PE DLL: $name"
+                                if (pe.architecture != null) components += "DLL architecture: \${pe.architecture}"
+                                warnings += "ZIP内DLLの形式を検出しましたが、Android上での実行互換性は未確認です。"
+                            }
+                        }
+                        zip.closeEntry()
+                    }
+                }
+                components += "Archive entries scanned: $count"
+                if (scanLimitReached) warnings += "安全のため、ZIPの展開解析量を64MBで打ち切りました。"
+                if (oversizedManifest) warnings += "512KBを超えるマニフェスト候補を検出したため、解析を打ち切りました。"
+                if (manifestPath == null) warnings += "対応するMODマニフェストは見つかりませんでした。ファイル内の検出情報のみ表示しています。"
+            }
+            "ARCHIVE" -> {
+                format = "Unsupported archive"
+                warnings += "7z / RARなどの形式はまだ展開・解析に対応していません。"
+            }
+            "JSON" -> {
+                format = "JSON metadata"
+                absorb(parseJson(readLimited(FileInputStream(file), MAX_MANIFEST_BYTES)))
+                manifestPath = source.displayName
+            }
+            "XML" -> {
+                format = "XML metadata"
+                absorb(parseXml(readLimited(FileInputStream(file), MAX_MANIFEST_BYTES)))
+                manifestPath = source.displayName
+            }
+            "APK" -> {
+                format = "Android APK"
+                @Suppress("DEPRECATION")
+                val packageInfo = context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+                if (packageInfo != null) {
+                    modName = packageInfo.applicationInfo?.loadLabel(context.packageManager)?.toString()
+                    version = packageInfo.versionName
+                    author = packageInfo.packageName
+                    components += "Package: \${packageInfo.packageName}"
+                    val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        packageInfo.longVersionCode
+                    } else {
+                        @Suppress("DEPRECATION")
+                        packageInfo.versionCode.toLong()
+                    }
+                    components += "Version code: $versionCode"
+                } else {
+                    warnings += "APKとして解析できませんでした。ファイルが破損しているか、APKではない可能性があります。"
+                }
+            }
+            else -> {
+                val prefix = readPrefix(file, MAX_PE_BYTES)
+                val pe = inspectPe(prefix)
+                if (pe.isPe) {
+                    format = "Windows PE binary"
+                    architecture = pe.architecture
+                    managedAssembly = pe.managed
+                    components += if (pe.managed == true) ".NET / CLR managed assembly" else "Native PE binary"
+                    warnings += "PE形式を検出しました。Androidでの実行互換性は確認されていません。"
+                } else {
+                    format = "Unknown file"
+                    warnings += "対応するメタデータ形式を検出できませんでした。"
+                }
+            }
+        }
+
+        if (modName == null && version == null && author == null && gameVersion == null && loader == null && source.fileType !in setOf("DLL", "ZIP", "ARCHIVE", "APK")) {
+            warnings += "MOD名・バージョンなどの情報を読み取れませんでした。"
+        }
+        if (gameVersion == null) warnings += "対象ゲームのバージョン情報は不明です。互換性は未確認です。"
+
+        return ModMetadata(
+            fileId = source.id,
+            analyzedAt = System.currentTimeMillis(),
+            detectedFormat = format,
+            modName = modName,
+            version = version,
+            author = author,
+            gameVersion = gameVersion,
+            loader = loader,
+            architecture = architecture,
+            managedAssembly = managedAssembly,
+            manifestPath = manifestPath,
+            detectedComponents = components.joinToString("\n"),
+            warnings = warnings.joinToString("\n")
+        )
+    }
+
+    private fun parseJson(bytes: ByteArray): Map<String, String> {
+        return try {
+            val root = JSONObject(bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF"))
+            val keys = linkedMapOf(
+                "name" to setOf("name", "modname", "displayname", "title"),
+                "version" to setOf("version", "modversion"),
+                "author" to setOf("author", "authors", "creator", "maintainer"),
+                "gameVersion" to setOf("gameversion", "amongusversion", "targetgameversion", "supportedgameversion"),
+                "loader" to setOf("loader", "modloader", "framework")
+            )
+            keys.mapNotNull { (output, aliases) -> findJsonValue(root, aliases)?.let { output to it } }.toMap()
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun findJsonValue(value: Any?, aliases: Set<String>, depth: Int = 0): String? {
+        if (depth > 5) return null
+        when (value) {
+            is JSONObject -> {
+                val names = value.keys()
+                while (names.hasNext()) {
+                    val key = names.next()
+                    val item = value.opt(key)
+                    if (key.lowercase(Locale.ROOT) in aliases) {
+                        val text = jsonValueToString(item)
+                        if (!text.isNullOrBlank()) return text.take(MAX_FIELD_LENGTH)
+                    }
+                }
+                val nested = value.keys()
+                while (nested.hasNext()) {
+                    val result = findJsonValue(value.opt(nested.next()), aliases, depth + 1)
+                    if (!result.isNullOrBlank()) return result
+                }
+            }
+            is JSONArray -> for (index in 0 until value.length()) {
+                val result = findJsonValue(value.opt(index), aliases, depth + 1)
+                if (!result.isNullOrBlank()) return result
+            }
+        }
+        return null
+    }
+
+    private fun jsonValueToString(value: Any?): String? = when (value) {
+        null, JSONObject.NULL -> null
+        is JSONArray -> (0 until value.length()).mapNotNull { value.optString(it).takeIf(String::isNotBlank) }.joinToString(", ")
+        is JSONObject -> null
+        else -> value.toString().trim()
+    }
+
+    private fun parseXml(bytes: ByteArray): Map<String, String> {
+        val aliases = mapOf(
+            "name" to setOf("name", "modname", "displayname", "title"),
+            "version" to setOf("version", "modversion"),
+            "author" to setOf("author", "authors", "creator", "maintainer"),
+            "gameVersion" to setOf("gameversion", "amongusversion", "targetgameversion", "supportedgameversion"),
+            "loader" to setOf("loader", "modloader", "framework")
+        )
+        val found = mutableMapOf<String, String>()
+        return try {
+            val parser = Xml.newPullParser()
+            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+            parser.setInput(ByteArrayInputStream(bytes), "UTF-8")
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT && found.size < aliases.size) {
+                if (event == XmlPullParser.START_TAG) {
+                    val tag = parser.name.substringAfter(':').lowercase(Locale.ROOT)
+                    val target = aliases.entries.firstOrNull { tag in it.value }?.key
+                    if (target != null && target !in found) {
+                        val value = parser.nextText().trim()
+                        if (value.isNotBlank()) found[target] = value.take(MAX_FIELD_LENGTH)
+                    }
+                }
+                event = parser.next()
+            }
+            found
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun readPrefix(file: File, limit: Int): ByteArray = FileInputStream(file).use { readLimited(it, limit) }
+
+    private fun readLimited(input: java.io.InputStream, limit: Int): ByteArray {
+        input.use { source ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            var total = 0
+            while (total < limit) {
+                val read = source.read(buffer, 0, minOf(buffer.size, limit - total))
+                if (read < 0) break
+                if (read == 0) continue
+                output.write(buffer, 0, read)
+                total += read
+            }
+            return output.toByteArray()
+        }
+    }
+
+    private data class PeInfo(val isPe: Boolean, val architecture: String?, val managed: Boolean?)
+
+    private fun inspectPe(bytes: ByteArray): PeInfo {
+        fun u16(offset: Int): Int? {
+            if (offset < 0 || offset + 2 > bytes.size) return null
+            return (bytes[offset].toInt() and 0xff) or ((bytes[offset + 1].toInt() and 0xff) shl 8)
+        }
+        fun u32(offset: Int): Long? {
+            if (offset < 0 || offset + 4 > bytes.size) return null
+            return (bytes[offset].toLong() and 0xff) or
+                ((bytes[offset + 1].toLong() and 0xff) shl 8) or
+                ((bytes[offset + 2].toLong() and 0xff) shl 16) or
+                ((bytes[offset + 3].toLong() and 0xff) shl 24)
+        }
+
+        if (u16(0) != 0x5A4D) return PeInfo(false, null, null)
+        val peOffsetLong = u32(0x3c) ?: return PeInfo(false, null, null)
+        if (peOffsetLong > Int.MAX_VALUE) return PeInfo(false, null, null)
+        val peOffset = peOffsetLong.toInt()
+        if (u32(peOffset) != 0x00004550L) return PeInfo(false, null, null)
+        val machine = u16(peOffset + 4) ?: return PeInfo(true, null, null)
+        val optionalSize = u16(peOffset + 20) ?: return PeInfo(true, null, null)
+        val optional = peOffset + 24
+        val magic = u16(optional) ?: return PeInfo(true, null, null)
+        val directoryOffset = when (magic) {
+            0x10b -> 96
+            0x20b -> 112
+            else -> return PeInfo(true, architectureFor(machine), null)
+        }
+        if (optionalSize < directoryOffset + (15 * 8)) return PeInfo(true, architectureFor(machine), null)
+        val directoryCountOffset = if (magic == 0x10b) 92 else 108
+        val directoryCount = u32(optional + directoryCountOffset) ?: return PeInfo(true, architectureFor(machine), null)
+        if (directoryCount <= 14) return PeInfo(true, architectureFor(machine), false)
+        val clrRva = u32(optional + directoryOffset + (14 * 8)) ?: return PeInfo(true, architectureFor(machine), null)
+        return PeInfo(true, architectureFor(machine), clrRva != 0L)
+    }
+
+    private fun architectureFor(machine: Int): String? = when (machine) {
+        0x014c -> "x86"
+        0x8664 -> "x86_64"
+        0xaa64 -> "ARM64"
+        0x01c0, 0x01c4 -> "ARM"
+        else -> "Unknown PE machine (0x\${machine.toString(16)})"
+    }
+
+    companion object {
+        private const val MAX_PE_BYTES = 2 * 1024 * 1024
+        private const val MAX_MANIFEST_BYTES = 512 * 1024
+        private const val MAX_TOTAL_METADATA_BYTES = 2 * 1024 * 1024
+        private const val MAX_ZIP_SCAN_BYTES = 64L * 1024L * 1024L
+        private const val MAX_ARCHIVE_ENTRIES = 5000
+        private const val MAX_FIELD_LENGTH = 500
+        private val JSON_MANIFEST_NAMES = setOf("mod.json", "manifest.json", "modinfo.json", "about.json", "metadata.json", "plugin.json", "package.json")
+        private val XML_MANIFEST_NAMES = setOf("mod.xml", "manifest.xml", "metadata.xml")
+    }
+}
