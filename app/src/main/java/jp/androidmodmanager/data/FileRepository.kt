@@ -6,13 +6,19 @@ import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 class FileRepository(
     private val context: Context,
@@ -452,8 +458,6 @@ class FileRepository(
     private fun sanitizeProfileName(value: String): String {
         return value.replace(Regex("[\\p{Cntrl}]"), "").trim().take(32).ifBlank { "復元プロファイル" }
     }
-
-    private data class ProfileRestoreResultHolder(val unused: Int = 0)
 
     suspend fun deleteFile(fileId: String) = withContext(Dispatchers.IO) {
         val record = dao.findById(fileId) ?: return@withContext
