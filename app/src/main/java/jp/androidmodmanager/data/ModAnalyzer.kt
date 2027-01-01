@@ -371,15 +371,15 @@ class ModAnalyzer(private val context: Context) {
                 if (event == XmlPullParser.START_TAG) {
                     val tag = parser.name.substringAfter(':').lowercase(Locale.ROOT)
                     if (tag == "dependency" && dependencies.length() < MAX_DEPENDENCIES) {
-                        val name = (parser.getAttributeValue(null, "name")
+                        val nameAttribute = parser.getAttributeValue(null, "name")
                             ?: parser.getAttributeValue(null, "id")
                             ?: parser.getAttributeValue(null, "modId")
-                            ?: parser.nextText()).trim()
+                        val version = (parser.getAttributeValue(null, "version")
+                            ?: parser.getAttributeValue(null, "range")
+                            ?: parser.getAttributeValue(null, "versionRange")).orEmpty()
+                        val optional = parser.getAttributeValue(null, "optional")?.toBooleanStrictOrNull() ?: false
+                        val name = (nameAttribute ?: parser.nextText()).trim()
                         if (name.isNotBlank()) {
-                            val version = (parser.getAttributeValue(null, "version")
-                                ?: parser.getAttributeValue(null, "range")
-                                ?: parser.getAttributeValue(null, "versionRange")).orEmpty()
-                            val optional = parser.getAttributeValue(null, "optional")?.toBooleanStrictOrNull() ?: false
                             dependencies.put(
                                 JSONObject().put("name", name.take(MAX_FIELD_LENGTH))
                                     .put("version", version.take(150)).put("optional", optional)
