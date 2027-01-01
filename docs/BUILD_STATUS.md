@@ -4,14 +4,15 @@ Current source line: Phase 8 (0.8.0-phase8).
 
 ## Latest verified build
 - Result: **success**
-- Source commit: `ff3da4d0a4acc53a3a8808935165a1c4e78a3f9c`
-- GitHub Actions run: [53157405763](https://github.com/0708renrento-creator/android-mod-manager-/actions/runs/53157405763)
+- Source commit: `5103d052e568f701da99379729d2cc43d07d53cb`
+- GitHub Actions run: [53159086033](https://github.com/0708renrento-creator/android-mod-manager-/actions/runs/53159086033)
 - Checks: all JVM unit tests, Debug APK assembly, and artifact upload passed.
-- APK artifact: `android-mod-manager-debug-apk` (artifact ID `18408956874`)
-- APK size: 17,197,362 bytes
-- APK SHA-256: `69e82cbcd031c0a78ae8683cdcea88bdb9cbe1f12be98dcae2eaa1286d1c887f`
-- Build ZIP SHA-256: `b8e346c4886ce73136f4323d7033bb3ce4f2b69b907185e69cc4a46e562ed334`
-- Package version: `0.7.0-phase7` (Debug build)
+- APK artifact: `android-mod-manager-debug-apk` (artifact ID `18409825766`)
+- APK size: 17,213,746 bytes
+- APK SHA-256: `fd9e1272140aaf161d60c4ca3455fec87707dcff0a5fab7497afc0ae9e463f96`
+- Build ZIP size: 16,728,018 bytes
+- Build ZIP SHA-256: `b4e35c6278708742cbb55ea5333207fb5f51128fef4f1aa8f6729981852ee209`
+- Package version: `0.8.0-phase8` (Debug build)
 
 ## Build configuration
 - Workflow: `.github/workflows/android-build.yml`
@@ -21,7 +22,7 @@ Current source line: Phase 8 (0.8.0-phase8).
 - Output: `app/build/outputs/apk/debug/app-debug.apk`
 - Unit tests run before APK assembly; failed tests prevent artifact upload.
 
-## Phase 7 changes
+## Phase 7 — Safe automatic release caching
 - Per-repository automatic release asset caching, disabled by default.
 - Only valid GitHub SHA-256-verified ZIP assets are eligible.
 - Limits: 200 MB per asset, 3 assets / 400 MB per repository run, 1 GB GitHub-import storage cap.
@@ -33,9 +34,11 @@ Current source line: Phase 8 (0.8.0-phase8).
 ## Phase 8 — Dependency resolution
 - Local library lookup distinguishes missing dependencies from available-but-not-profiled dependencies.
 - Recursively finds transitive dependencies with a visited-file guard to prevent dependency cycles.
-- Offers profile insertion only for a single, locally present candidate whose version constraint is satisfied.
+- Offers profile insertion only for a single, locally present candidate whose dependency version constraint is satisfied.
+- Known game-version mismatches, conflicting loader declarations, and Windows DLL candidates are excluded from suggestions.
 - Ambiguous, unknown-version, and unsupported range cases are not auto-selected.
-- Supports exact versions, prerelease ordering, comparison sets, caret/tilde ranges, interval ranges, and x/* wildcards.
+- Supports exact versions, prerelease ordering, comparison sets, caret/tilde ranges, interval ranges, and x/star wildcards.
+- Adds profile dependencies only inside this manager; no game files are modified and no imported binary is executed.
 - No database migration was required.
 
 ## Validation limitations
