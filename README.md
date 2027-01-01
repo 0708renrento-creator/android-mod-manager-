@@ -44,3 +44,15 @@ APK output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions builds a
 This app manages and reads file metadata only. It does not install imported APKs, execute DLLs, patch Among Us, bypass anti-cheat, or inject code. A Windows DLL is not an Android plugin; detecting a .NET assembly or ARM architecture does not prove runtime compatibility. Android restricts access to another app's private data. Any future game integration requires separate technical and policy verification.
 
 7z/RAR extraction, actual mod-loader integration, compatibility certification, profile switching, and backup/restore remain future work. Unknown files are never auto-executed.
+
+
+## Phase 4 — Profiles and backups
+- Create and delete local MOD profiles.
+- Select a default profile inside this manager; this does not patch or activate mods in the game.
+- Attach or detach imported files from each profile.
+- Create profile backup ZIP files through Android's system save picker.
+- Restore a manager backup ZIP after validating its manifest, file paths, declared sizes, and SHA-256 hashes.
+- Reuse already imported files by hash when restoring; newly restored files are stored privately.
+- Database migration v2 to v3 preserves the existing file and analysis records.
+
+Backup restore limits: 10,000 items, 2 MB manifest, 2 GB total extracted file data. Only backups created by this app are accepted.
