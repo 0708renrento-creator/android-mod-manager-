@@ -1,18 +1,18 @@
 # Build status and release notes
 
-Current source line: Phase 8 (0.8.0-phase8).
+Current source line: Phase 9 (0.9.0-phase9).
 
 ## Latest verified build
 - Result: **success**
-- Source commit: `5103d052e568f701da99379729d2cc43d07d53cb`
-- GitHub Actions run: [53159086033](https://github.com/0708renrento-creator/android-mod-manager-/actions/runs/53159086033)
+- Source commit: `c10eca3f3499860069d7b4ea6e77bae468ee78ea`
+- GitHub Actions run: [53163405700](https://github.com/0708renrento-creator/android-mod-manager-/actions/runs/53163405700)
 - Checks: all JVM unit tests, Debug APK assembly, and artifact upload passed.
-- APK artifact: `android-mod-manager-debug-apk` (artifact ID `18409825766`)
-- APK size: 17,213,746 bytes
-- APK SHA-256: `fd9e1272140aaf161d60c4ca3455fec87707dcff0a5fab7497afc0ae9e463f96`
-- Build ZIP size: 16,728,018 bytes
-- Build ZIP SHA-256: `b4e35c6278708742cbb55ea5333207fb5f51128fef4f1aa8f6729981852ee209`
-- Package version: `0.8.0-phase8` (Debug build)
+- APK artifact: `android-mod-manager-debug-apk` (artifact ID `18411780367`)
+- APK size: 17,230,130 bytes
+- APK SHA-256: `f2ec0ede7d4b10327748a2754fa182da36481d6eaa2338444e1e18c0943ae397`
+- Build ZIP size: 16,744,452 bytes
+- Build ZIP SHA-256: `10e4656031daec5c9c0abfc85015ab3f9d9f3de7a58b44286fbd01ce9cc97b4e`
+- Package version: `0.9.0-phase9` (Debug build)
 
 ## Build configuration
 - Workflow: `.github/workflows/android-build.yml`
@@ -41,8 +41,16 @@ Current source line: Phase 8 (0.8.0-phase8).
 - Adds profile dependencies only inside this manager; no game files are modified and no imported binary is executed.
 - No database migration was required.
 
+## Phase 9 — Dependency graph
+- Adds a collapsible dependency map to profile diagnostics, showing direct and transitive declared relationships.
+- Marks dependencies as in-profile, locally available but not added, missing, ambiguous, version-mismatched, or unknown.
+- Flags circular references without expanding them indefinitely; optional dependencies are labeled and remain optional.
+- Graph generation is read-only and bounded to 500 nodes / 1,000 edges.
+- Adds unit coverage for transitive edges, cycle detection, missing and optional dependencies, and ambiguous candidates.
+- No Room/database migration was required; existing files, profiles, and analysis records are preserved.
+
 ## Validation limitations
-- The latest source commit passed JVM unit tests, Debug APK assembly, and artifact upload.
+- Phase 9 source commit `c10eca3f3499860069d7b4ea6e77bae468ee78ea` passed JVM unit tests, Debug APK assembly, and artifact upload.
 - Compilation and JVM unit tests do not replace physical-device testing.
 - Existing-device database migration, Android Keystore token handling, private-repository access, background scheduling, and file downloads need real-device verification.
 - Compatibility diagnostics inspect declared metadata only; a clean report is not a runtime guarantee.
