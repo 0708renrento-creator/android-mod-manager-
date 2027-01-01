@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 2
+# Among Us MOD Manager (Android) — Phase 3
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -19,7 +19,9 @@ Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storag
 - Read basic APK package name, app label, and version metadata.
 - Parse common name, version, author, target game version, and loader fields from JSON/XML.
 - Persist analysis results in Room; the schema migrates from database v1 to v2.
-- Show unknown compatibility values explicitly instead of assuming a mod works.
+- Show unknown compatibility values explicitly instead of assuming a mod works
+- Detect the installed Android Among Us package, show its version, and open the game
+- Export imported files through Android's system document picker.
 
 ## Build
 
@@ -30,6 +32,12 @@ gradle --no-daemon :app:assembleDebug
 ```
 
 APK output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions builds and uploads this APK as `android-mod-manager-debug-apk` on push to `main`, pull request, or manual workflow dispatch.
+
+## Phase 3 limits
+
+- Game integration is limited to installed-package detection, version display, and launching the official Android app.
+- PC DLL files are identified as Windows/PC files and are not applied to the Android game.
+- Android app-private data is not accessed or modified. File export uses a user-selected destination.
 
 ## Important limits
 
