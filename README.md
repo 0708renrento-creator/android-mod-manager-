@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 9
+# Among Us MOD Manager (Android) — Phase 10
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -84,6 +84,15 @@ APK output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions runs JVM
 - Highlight circular dependency references without recursively expanding them forever.
 - Optional dependencies remain visibly marked as optional; they are not promoted to required dependencies.
 - Graph generation is bounded (up to 500 nodes and 1,000 edges) and read-only. No database migration is required.
+
+### Phase 10 — Conflict diagnostics and backup reliability
+- Read explicit \`conflicts\`, \`conflictsWith\`, \`incompatibleWith\`, and \`incompatibleMods\` declarations from recognized JSON manifests; read \`conflict\`, \`incompatible\`, and \`incompatibleWith\` XML elements.
+- A conflict is reported only when its normalized identity exactly matches another analyzed MOD selected in the same profile. It is not a fuzzy or partial-name match.
+- Conflict declarations are stored in the existing analysis text field; no Room schema migration is required.
+- Profile backups are limited to the same 2 GB aggregate size that restore accepts, and each archived file is checked against its stored size and SHA-256.
+- Restore now rejects unknown backup format versions before importing data.
+- Concurrent imports of identical files now resolve to the already-imported record instead of surfacing a duplicate-key error.
+- A private GitHub repository's 404 latest-release response preserves its last successful release snapshot and shows a permissions/release warning; public repositories with no stable release still clear stale release details.
 
 ## Important safety and platform limits
 

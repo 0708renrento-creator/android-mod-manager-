@@ -265,4 +265,39 @@ class CompatibilityDependencyResolverTest {
         assertEquals(DependencyGraphStatus.AMBIGUOUS, targetById[ambiguousEdge.toNodeId]?.status)
     }
 
+
+    @Test
+    fun explicitConflictDeclarationBlocksOnlyExactSelectedIdentity() {
+        val files = listOf(file("app"), file("core"), file("core-extra"))
+        val analyses = listOf(
+            metadata("app", name = "MainMod", detectedComponents = "Declared conflict: CORE-ID"),
+            metadata("core", modId = "core-id", name = "CoreLibrary"),
+            metadata("core-extra", modId = "core-id-extra", name = "CoreLibrary Extra")
+        )
+
+        val report = assess(files, analyses, selected = setOf("app", "core", "core-extra"))
+
+        assertTrue(report.issues.any {
+            it.title == "MOD同士の競合宣言" && it.message.contains("MainMod") && it.message.contains("CoreLibrary")
+        })
+        assertFalse(report.issues.any {
+            it.title == "MOD同士の競合宣言" && it.message.contains("CoreLibrary Extra")
+        })
+        assertEquals(CompatibilityState.INCOMPATIBLE, report.state)
+    }
+
+    @Test
+    fun declaredConflictDoesNotBlockWhenTargetIsNotSelected() {
+        val report = assess(
+            listOf(file("app"), file("core")),
+            listOf(
+                metadata("app", detectedComponents = "Declared conflict: core"),
+                metadata("core")
+            ),
+            selected = setOf("app")
+        )
+
+        assertFalse(report.issues.any { it.title == "MOD同士の競合宣言" })
+    }
+
 }
