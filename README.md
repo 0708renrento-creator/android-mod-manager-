@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 10
+# Among Us MOD Manager (Android) — Phase 11
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -94,11 +94,19 @@ APK output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions runs JVM
 - Concurrent imports of identical files now resolve to the already-imported record instead of surfacing a duplicate-key error.
 - A private GitHub repository's 404 latest-release response preserves its last successful release snapshot and shows a permissions/release warning; public repositories with no stable release still clear stale release details.
 
+### Phase 11 — Android launcher handoff and safer MOD classification
+- Detect the installed Starlight Android launcher and display its version.
+- Open Starlight when installed, or open its Google Play listing when missing.
+- Keep the normal Among Us launch action separate and label it clearly; local profiles are not applied to the game.
+- Distinguish confirmed Windows-native PE/DLL files (Incompatible) from managed .NET DLL candidates (Unknown until Android-specific compatibility and approval are verified).
+- The manager does not transfer arbitrary imported files into Starlight. No documented public file-import handoff was found, and Starlight public builds do not load unapproved mods.
+- No Room schema migration; existing profiles and imported files are preserved.
+
 ## Important safety and platform limits
 
-This app manages files and reads descriptive metadata only. It does not execute imported binaries, install imported APKs, patch Among Us, bypass anti-cheat, or inject code into another process. A Windows DLL is not an Android plugin; detecting a .NET assembly or CPU architecture does not prove runtime compatibility. Android restricts access to another app's private data.
+This app manages files and reads descriptive metadata only. It does not execute imported binaries, install imported APKs, patch Among Us, bypass anti-cheat, or inject code into another process. A Windows-native DLL is not an Android plugin. A managed .NET DLL may still be incompatible: identifying an assembly or AnyCPU-like binary does not prove it was built for Among Us Android or approved by the target launcher. Android restricts access to another app's private data.
 
-7z/RAR extraction, real mod-loader integration, compatibility certification, automatic dependency downloads, and safe game-side activation are not implemented. Unknown files are never auto-executed. A Compatible result means no conflict was found in the inspected declarations; it does not guarantee runtime compatibility. A successful CI build confirms compilation and unit tests only; physical-device installation, real v5 database migration on a device, token storage, private-repository access, background scheduling, and runtime behavior still require physical-device testing.
+7z/RAR extraction, automatic transfer of arbitrary imported MOD files to Starlight, execution of user-supplied binaries, and automatic activation of custom files are not implemented. Starlight must be used to choose a MOD that its public Android build supports. Unknown files are never auto-executed. A Compatible result means no conflict was found in the inspected declarations; it does not guarantee runtime compatibility. A successful CI build confirms compilation and unit tests only; physical-device installation, real v5 database migration on a device, token storage, private-repository access, background scheduling, and runtime behavior still require physical-device testing.
 
 ## Backup limits
 

@@ -15,12 +15,14 @@ class CompatibilityAnalyzerTest {
         game: String? = "2026.1",
         loader: String? = "TestLoader",
         dependencies: String = "[]",
-        format: String = "JSON metadata"
+        format: String = "JSON metadata",
+        managed: Boolean? = null,
+        components: String = ""
     ) = ModMetadata(
         fileId = id, analyzedAt = 1, detectedFormat = format, modName = name,
         version = "1.0.0", author = null, gameVersion = game, loader = loader,
-        architecture = null, managedAssembly = null, manifestPath = "manifest.json",
-        detectedComponents = "", warnings = "", modId = id, dependenciesJson = dependencies
+        architecture = null, managedAssembly = managed, manifestPath = "manifest.json",
+        detectedComponents = components, warnings = "", modId = id, dependenciesJson = dependencies
     )
 
     @Test fun missingAnalysisIsUnknown() {
@@ -30,7 +32,35 @@ class CompatibilityAnalyzerTest {
 
     @Test fun windowsDllIsIncompatibleForAndroidRuntime() {
         val report = CompatibilityAnalyzer.assessProfile(
-            listOf(file("a", "DLL")), listOf(metadata("a", format = "Windows PE / DLL")), setOf("a"), "2026.1"
+            listOf(file("a", "DLL")), listOf(metadata("a", format = "Windows PE / DLL", managed = false)), setOf("a"), "2026.1"
+        )
+        assertEquals(CompatibilityState.INCOMPATIBLE, report.state)
+    }
+
+
+    @Test fun managedDotNetDllNeedsAndroidBuildAndApprovalValidation() {
+        val report = CompatibilityAnalyzer.assessProfile(
+            listOf(file("a", "DLL")),
+            listOf(metadata("a", format = "Windows PE / DLL", managed = true)),
+            setOf("a"),
+            "2026.1"
+        )
+        assertEquals(CompatibilityState.UNKNOWN, report.state)
+    }
+
+    @Test fun nativeWindowsDllInsideZipRemainsIncompatible() {
+        val report = CompatibilityAnalyzer.assessProfile(
+            listOf(file("a", "ZIP")),
+            listOf(
+                metadata(
+                    "a",
+                    format = "ZIP archive",
+                    managed = true,
+                    components = "DLL: plugin.dll\nNative PE DLL: plugin.dll"
+                )
+            ),
+            setOf("a"),
+            "2026.1"
         )
         assertEquals(CompatibilityState.INCOMPATIBLE, report.state)
     }
