@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 8
+# Among Us MOD Manager (Android) — Phase 9
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -77,6 +77,13 @@ APK output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions runs JVM
 - Never silently choose between ambiguous candidates; unknown or unsupported version syntax remains Unknown.
 - Support exact semantic versions, prerelease ordering, comparator sets, caret/tilde ranges, interval ranges, and x/* wildcards.
 - No database schema change is required; existing files, profiles, and analysis records are preserved.
+
+### Phase 9 — Dependency graph
+- Show profile modules and their declared direct / transitive dependency relationships in a collapsible, mobile-friendly map.
+- Mark dependencies as already in the profile, available locally but not added, missing, ambiguous, version-mismatched, or unknown.
+- Highlight circular dependency references without recursively expanding them forever.
+- Optional dependencies remain visibly marked as optional; they are not promoted to required dependencies.
+- Graph generation is bounded (up to 500 nodes and 1,000 edges) and read-only. No database migration is required.
 
 ## Important safety and platform limits
 

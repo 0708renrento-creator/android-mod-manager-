@@ -678,6 +678,7 @@ private fun CompatibilitySummaryCard(
     report: ProfileCompatibilityReport,
     onAddDependencies: (List<String>) -> Unit
 ) {
+    var dependencyGraphExpanded by remember { mutableStateOf(false) }
     val stateLabel = when (report.state) {
         CompatibilityState.COMPATIBLE -> "互換性上の競合なし"
         CompatibilityState.INCOMPATIBLE -> "競合あり・適用不可"
@@ -694,9 +695,65 @@ private fun CompatibilitySummaryCard(
             Text(profileName?.let { "対象：$it" } ?: "対象プロファイル：未選択", color = muted, style = MaterialTheme.typography.bodySmall)
             Text(stateLabel, color = stateColor, fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("対象 ${report.moduleCount}件", color = muted, style = MaterialTheme.typography.bodySmall)
-                Text("依存 ${report.dependencyCount}件", color = muted, style = MaterialTheme.typography.bodySmall)
-                Text("未解決 ${report.unresolvedDependencyCount}件", color = muted, style = MaterialTheme.typography.bodySmall)
+                Text("対象 " + report.moduleCount + "件", color = muted, style = MaterialTheme.typography.bodySmall)
+                Text("依存 " + report.dependencyCount + "件", color = muted, style = MaterialTheme.typography.bodySmall)
+                Text("未解決 " + report.unresolvedDependencyCount + "件", color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+            if (report.dependencyGraph.nodes.any { it.isProfileRoot }) {
+                HorizontalDivider(color = Color(0xFF2B3852))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("依存関係マップ", fontWeight = FontWeight.SemiBold)
+                        Text("必要元から依存先へのつながりを表示します。", color = muted, style = MaterialTheme.typography.labelSmall)
+                    }
+                    OutlinedButton(onClick = { dependencyGraphExpanded = !dependencyGraphExpanded }) {
+                        Text(if (dependencyGraphExpanded) "閉じる" else "表示")
+                    }
+                }
+                if (dependencyGraphExpanded) {
+                    val graphNodesById = report.dependencyGraph.nodes.associateBy { it.id }
+                    if (report.dependencyGraph.edges.isEmpty()) {
+                        Text("依存関係を読み取れるマニフェストがありません。", color = muted, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text("矢印の左側が必要とするMOD、右側が依存先です。", color = muted, style = MaterialTheme.typography.labelSmall)
+                        report.dependencyGraph.edges.take(100).forEach { edge ->
+                            val sourceNode = graphNodesById[edge.fromNodeId]
+                            val targetNode = graphNodesById[edge.toNodeId]
+                            val statusText = when (targetNode?.status) {
+                                DependencyGraphStatus.IN_PROFILE -> "プロファイル登録済み"
+                                DependencyGraphStatus.AVAILABLE_LOCALLY -> "端末内にあり・未登録"
+                                DependencyGraphStatus.MISSING -> "ファイル未検出"
+                                DependencyGraphStatus.AMBIGUOUS -> "候補が複数"
+                                DependencyGraphStatus.VERSION_MISMATCH -> "バージョン不一致"
+                                DependencyGraphStatus.UNKNOWN, null -> "判定不明"
+                            }
+                            val statusColor = when (targetNode?.status) {
+                                DependencyGraphStatus.IN_PROFILE -> Color(0xFF7DD6C1)
+                                DependencyGraphStatus.AVAILABLE_LOCALLY -> accent
+                                DependencyGraphStatus.MISSING, DependencyGraphStatus.AMBIGUOUS, DependencyGraphStatus.VERSION_MISMATCH -> Color(0xFFFF8A80)
+                                DependencyGraphStatus.UNKNOWN, null -> Color(0xFFFFD58A)
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    (sourceNode?.label ?: "不明") + "  →  " + (targetNode?.label ?: "不明"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                val detail = buildString {
+                                    append("必要版: ")
+                                    append(edge.versionConstraint.ifBlank { "指定なし" })
+                                    if (edge.optional) append(" · 任意依存")
+                                    if (edge.isCycle) append(" · 循環参照")
+                                }
+                                Text(detail, color = muted, style = MaterialTheme.typography.labelSmall)
+                                Text(statusText, color = statusColor, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (report.dependencyGraph.edges.size > 100) {
+                            Text("表示上限により残り " + (report.dependencyGraph.edges.size - 100) + "件を省略しました。", color = muted, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
             }
             if (report.dependencySuggestions.isNotEmpty()) {
                 HorizontalDivider(color = Color(0xFF2B3852))

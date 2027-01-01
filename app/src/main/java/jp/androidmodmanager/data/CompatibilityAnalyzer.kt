@@ -30,7 +30,8 @@ data class ProfileCompatibilityReport(
     val unresolvedDependencyCount: Int,
     val loaderDeclarations: List<String>,
     val issues: List<CompatibilityIssue>,
-    val dependencySuggestions: List<DependencyProfileSuggestion> = emptyList()
+    val dependencySuggestions: List<DependencyProfileSuggestion> = emptyList(),
+    val dependencyGraph: DependencyGraph = DependencyGraph()
 )
 
 /**
@@ -349,7 +350,8 @@ object CompatibilityAnalyzer {
             unresolvedDependencyCount = unresolvedDependencyCount,
             loaderDeclarations = loaders,
             issues = issues.distinct(),
-            dependencySuggestions = suggestions.values.toList()
+            dependencySuggestions = suggestions.values.toList(),
+            dependencyGraph = DependencyGraphBuilder.build(files, analyses, selectedFileIds)
         )
     }
 

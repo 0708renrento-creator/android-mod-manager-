@@ -216,4 +216,53 @@ class CompatibilityDependencyResolverTest {
         assertNull(CompatibilityAnalyzer.satisfiesVersion("release-2026-1", ">=2026.1"))
         assertNull(CompatibilityAnalyzer.satisfiesVersion("1.2.0", "not-a-version"))
     }
+
+    @Test
+    fun dependencyGraphShowsTransitiveLinksAndCircularReferences() {
+        val files = listOf(file("app"), file("core"), file("base"))
+        val analyses = listOf(
+            metadata("app", dependencies = """[{"name":"core"}]"""),
+            metadata("core", dependencies = """[{"name":"base"}]"""),
+            metadata("base", dependencies = """[{"name":"app"}]""")
+        )
+        val graph = assess(files, analyses).dependencyGraph
+        assertEquals(3, graph.edges.size)
+        assertTrue(graph.nodes.any {
+            it.fileId == "app" && it.isProfileRoot && it.status == DependencyGraphStatus.IN_PROFILE
+        })
+        assertTrue(graph.nodes.any {
+            it.fileId == "core" && it.status == DependencyGraphStatus.AVAILABLE_LOCALLY
+        })
+        assertTrue(graph.nodes.any {
+            it.fileId == "base" && it.status == DependencyGraphStatus.AVAILABLE_LOCALLY
+        })
+        assertTrue(graph.edges.any { it.isCycle })
+    }
+
+    @Test
+    fun dependencyGraphDistinguishesMissingOptionalAndAmbiguousDependencies() {
+        val files = listOf(file("app"), file("shared-a"), file("shared-b"))
+        val analyses = listOf(
+            metadata(
+                "app",
+                dependencies = """[
+                    {"name":"missing-core"},
+                    {"name":"optional-extra","optional":true},
+                    {"name":"shared-core"}
+                ]"""
+            ),
+            metadata("shared-a", modId = "shared-core"),
+            metadata("shared-b", modId = "shared-core")
+        )
+        val graph = assess(files, analyses).dependencyGraph
+        val targetById = graph.nodes.associateBy { it.id }
+        val missingEdge = graph.edges.first { targetById[it.toNodeId]?.label == "missing-core" }
+        val optionalEdge = graph.edges.first { targetById[it.toNodeId]?.label == "optional-extra" }
+        val ambiguousEdge = graph.edges.first { targetById[it.toNodeId]?.status == DependencyGraphStatus.AMBIGUOUS }
+        assertEquals(DependencyGraphStatus.MISSING, targetById[missingEdge.toNodeId]?.status)
+        assertTrue(optionalEdge.optional)
+        assertEquals(DependencyGraphStatus.MISSING, targetById[optionalEdge.toNodeId]?.status)
+        assertEquals(DependencyGraphStatus.AMBIGUOUS, targetById[ambiguousEdge.toNodeId]?.status)
+    }
+
 }
