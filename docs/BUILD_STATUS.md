@@ -1,0 +1,17 @@
+# Build status and release notes
+
+Current source line: Phase 2 (0.2.0-phase2).
+
+## CI build
+- Workflow: `.github/workflows/android-build.yml`
+- JDK: 17
+- Gradle: 8.9
+- Android compile SDK: 35
+- Required SDK packages: `platform-tools`, `platforms;android-35`, and `build-tools;35.0.0`
+- Output: `app/build/outputs/apk/debug/app-debug.apk`
+- GitHub Actions artifact: `android-mod-manager-debug-apk`
+
+## Scope
+The current app imports and organizes files, computes SHA-256 hashes, safely extracts ZIP archives, and reads static metadata from APK, DLL/PE, JSON, and XML files. It does not execute imported binaries, install APKs, patch Among Us, or inject code into another process.
+
+A green CI build confirms that the Android project compiles. It does not replace installation and runtime testing on physical Android devices.
