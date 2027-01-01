@@ -22,3 +22,10 @@ A green CI build confirms that the Android project compiles. It does not replace
 - Added SAF export for managed files.
 - Added explicit compatibility notices for PC DLL vs Android game.
 - The app does not write to another app's private storage or execute/import code into the game.
+
+
+## Phase 4
+- Local profile management and profile membership.
+- ZIP profile backup and integrity-checked restore.
+- Room database v2-to-v3 migration.
+- Backup restoration never writes to Among Us data or executes imported files.
