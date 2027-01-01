@@ -419,7 +419,7 @@ private fun HomePage(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF7DD6C1))
                         Spacer(Modifier.width(8.dp))
-                        Text("実装済み機能 · Phase 1〜5", fontWeight = FontWeight.Bold)
+                        Text("実装済み機能 · Phase 1〜8", fontWeight = FontWeight.Bold)
                     }
                     FeatureLine("ファイル選択・複数取り込み・書き出し")
                     FeatureLine("SHA-256による重複チェック")
@@ -429,8 +429,11 @@ private fun HomePage(
                     FeatureLine("Among Usのインストール検出・バージョン確認・起動")
                     FeatureLine("MODファイルのプラットフォーム注意表示")
                     FeatureLine("依存MOD・ローダー・ゲーム版の静的診断")
+                    FeatureLine("端末内の不足依存・連鎖依存を検出")
+                    FeatureLine("GitHubのRelease確認・SHA-256検証")
+                    FeatureLine("条件付きのRelease ZIP自動保存")
                     FeatureLine("プロファイル内の競合・重複検出")
-                    FeatureLine("Roomデータベース v3 → v4 移行")
+                    FeatureLine("Roomデータベースの段階的な移行（既存データ保持）")
                 }
             }
         }
@@ -925,7 +928,7 @@ private fun SettingsPage(fileCount: Int) {
                 Text("ファイルの取り込みと書き出しにはAndroid標準のファイル選択機能を使います。", color = muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Text("プロファイル、バックアップ・復元に対応しました。ゲーム本体への適用は別途互換性確認が必要です。", color = muted)
+        Text("プロファイル・バックアップ、GitHubリリース管理、依存MODの静的診断に対応しました。ゲーム本体への適用・動作保証は行いません。", color = muted)
     }
 }
 

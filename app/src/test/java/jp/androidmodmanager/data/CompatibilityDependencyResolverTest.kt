@@ -23,7 +23,10 @@ class CompatibilityDependencyResolverTest {
         modId: String = fileId,
         name: String = fileId,
         version: String? = "1.5.0",
-        dependencies: String = "[]"
+        dependencies: String = "[]",
+        gameVersion: String? = "2026.1",
+        loader: String? = "TestLoader",
+        detectedComponents: String = ""
     ) = ModMetadata(
         fileId = fileId,
         analyzedAt = 1,
@@ -31,12 +34,12 @@ class CompatibilityDependencyResolverTest {
         modName = name,
         version = version,
         author = null,
-        gameVersion = "2026.1",
-        loader = "TestLoader",
+        gameVersion = gameVersion,
+        loader = loader,
         architecture = null,
         managedAssembly = null,
         manifestPath = "manifest.json",
-        detectedComponents = "",
+        detectedComponents = detectedComponents,
         warnings = "",
         modId = modId,
         dependenciesJson = dependencies
@@ -134,6 +137,49 @@ class CompatibilityDependencyResolverTest {
 
         assertTrue(report.dependencySuggestions.isEmpty())
         assertEquals(CompatibilityState.COMPATIBLE, report.state)
+    }
+
+
+    @Test
+    fun knownGameVersionMismatchIsNotSuggested() {
+        val report = assess(
+            listOf(file("app"), file("core")),
+            listOf(
+                metadata("app", dependencies = """[{"name":"core"}]"""),
+                metadata("core", gameVersion = "2025.9")
+            )
+        )
+
+        assertTrue(report.dependencySuggestions.isEmpty())
+        assertTrue(report.issues.any { it.title == "依存MODのゲーム版不一致" })
+    }
+
+    @Test
+    fun conflictingLoaderIsNotSuggested() {
+        val report = assess(
+            listOf(file("app"), file("core")),
+            listOf(
+                metadata("app", dependencies = """[{"name":"core"}]"""),
+                metadata("core", loader = "OtherLoader")
+            )
+        )
+
+        assertTrue(report.dependencySuggestions.isEmpty())
+        assertTrue(report.issues.any { it.title == "依存MODのローダー不一致" })
+    }
+
+    @Test
+    fun windowsDllInsideZipIsNotSuggestedAsAndroidDependency() {
+        val report = assess(
+            listOf(file("app"), file("core")),
+            listOf(
+                metadata("app", dependencies = """[{"name":"core"}]"""),
+                metadata("core", detectedComponents = "contains core.dll")
+            )
+        )
+
+        assertTrue(report.dependencySuggestions.isEmpty())
+        assertTrue(report.issues.any { it.title == "必須依存MODが見つかりません" })
     }
 
     @Test

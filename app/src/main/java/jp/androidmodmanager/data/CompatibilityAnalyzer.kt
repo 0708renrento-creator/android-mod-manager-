@@ -57,6 +57,11 @@ object CompatibilityAnalyzer {
         val libraryModules = files
             .filter { it.fileType.uppercase(Locale.ROOT) in DEPENDENCY_TYPES }
             .mapNotNull { file -> metadataById[file.id]?.let { ModuleRecord(file, it) } }
+            .filterNot { record ->
+                record.file.fileType.equals("DLL", true) ||
+                    record.metadata.detectedFormat.contains("windows pe", ignoreCase = true) ||
+                    record.metadata.detectedComponents.contains(".dll", ignoreCase = true)
+            }
         val libraryByIdentity = libraryModules.mapNotNull { record ->
             moduleIdentity(record.metadata)?.let { it to record }
         }.groupBy({ it.first }, { it.second })
@@ -244,6 +249,33 @@ object CompatibilityAnalyzer {
                 val compatible = evaluated.filter { it.second == true }
                 if (compatible.size == 1) {
                     val match = compatible.single().first
+                    val candidateGameCheck = if (
+                        installedGameVersion.isNullOrBlank() || match.metadata.gameVersion.isNullOrBlank()
+                    ) null else satisfiesVersion(installedGameVersion, match.metadata.gameVersion)
+                    val candidateLoader = match.metadata.loader?.takeIf(String::isNotBlank)?.let(::normalizeName)
+                    val selectedLoaderSet = loaders.map(::normalizeName).toSet()
+                    val loaderConflict = candidateLoader != null &&
+                        selectedLoaderSet.isNotEmpty() && candidateLoader !in selectedLoaderSet
+
+                    if (candidateGameCheck == false) {
+                        if (!dependency.optional) unresolvedDependencyCount++
+                        issues += CompatibilityIssue(
+                            if (dependency.optional) DiagnosticLevel.WARNING else DiagnosticLevel.BLOCKING,
+                            "依存MODのゲーム版不一致",
+                            "端末内の「${match.metadata.modName ?: dependency.name}」は ${match.metadata.gameVersion} 向けですが、端末のAmong Usは ${installedGameVersion ?: "不明"} です。追加候補にはしません。"
+                        )
+                        return@forEach
+                    }
+                    if (loaderConflict) {
+                        if (!dependency.optional) unresolvedDependencyCount++
+                        issues += CompatibilityIssue(
+                            if (dependency.optional) DiagnosticLevel.WARNING else DiagnosticLevel.BLOCKING,
+                            "依存MODのローダー不一致",
+                            "端末内の「${match.metadata.modName ?: dependency.name}」は別のローダーを宣言しているため、追加候補にはしません。"
+                        )
+                        return@forEach
+                    }
+
                     if (!dependency.optional) {
                         unresolvedDependencyCount++
                         suggestions.putIfAbsent(
