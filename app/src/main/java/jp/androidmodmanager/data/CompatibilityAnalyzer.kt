@@ -176,6 +176,7 @@ object CompatibilityAnalyzer {
                     val actualVersion = matches.single().version
                     val versionResult = satisfiesVersion(actualVersion, dependency.version)
                     when (versionResult) {
+                        true -> Unit
                         false -> {
                             unresolvedDependencyCount++
                             issues += CompatibilityIssue(
