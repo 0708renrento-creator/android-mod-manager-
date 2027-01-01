@@ -269,7 +269,7 @@ object CompatibilityAnalyzer {
                             "「${dependency.name}」は端末内にありますが、現在のプロファイルには含まれていません。"
                         )
                     }
-                    if (visitedFileIds.contains(match.metadata.fileId).not()) {
+                    if (!dependency.optional && !visitedFileIds.contains(match.metadata.fileId)) {
                         pending.addLast(match.metadata)
                     }
                     return@forEach
@@ -362,7 +362,7 @@ object CompatibilityAnalyzer {
 
     /**
      * Supports exact versions, comparison sets, caret/tilde ranges, interval notation,
-     * and x/* wildcards. Unsupported syntax returns null (Unknown), never a false match.
+     * and x or star wildcards. Unsupported syntax returns null (Unknown), never a false match.
      */
     fun satisfiesVersion(actual: String?, constraint: String): Boolean? {
         val expected = constraint.trim()

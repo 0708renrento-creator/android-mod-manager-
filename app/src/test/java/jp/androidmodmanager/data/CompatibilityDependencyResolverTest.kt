@@ -159,7 +159,8 @@ class CompatibilityDependencyResolverTest {
     @Test
     fun prereleaseDoesNotMasqueradeAsStableAndUnknownSyntaxStaysUnknown() {
         assertFalse(CompatibilityAnalyzer.satisfiesVersion("1.2.0-beta", "1.2.0") == true)
-        assertTrue(CompatibilityAnalyzer.satisfiesVersion("1.2.0", "1.2.0-beta") == true)
+        assertTrue(CompatibilityAnalyzer.satisfiesVersion("1.2.0-beta", "1.2.0-beta") == true)
+        assertFalse(CompatibilityAnalyzer.satisfiesVersion("1.2.0", "1.2.0-beta") == true)
         assertNull(CompatibilityAnalyzer.satisfiesVersion("1.2.0", "latest"))
         assertNull(CompatibilityAnalyzer.satisfiesVersion("unknown", ">=1.0.0"))
     }
