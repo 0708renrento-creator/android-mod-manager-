@@ -245,14 +245,16 @@ object FusionCoreCoexistenceAnalyzer {
         when (CompatibilityAnalyzer.satisfiesVersion(target.version, dependency.version)) {
             true -> Unit
             false -> issues += CompatibilityIssue(
-                DiagnosticLevel.BLOCKING,
-                "必須依存MODのバージョンが競合",
-                "「$sourceName」は「${dependency.name}」の ${dependency.version} を要求しますが、導入済み版は ${target.version ?: "不明"} です。"
+                if (dependency.optional) DiagnosticLevel.WARNING else DiagnosticLevel.BLOCKING,
+                if (dependency.optional) "任意依存MODのバージョンが不一致" else "必須依存MODのバージョンが競合",
+                "「$sourceName」は「${dependency.name}」の ${dependency.version} を要求しますが、導入済み版は ${target.version ?: "不明"} です。" +
+                    if (dependency.optional) " 任意依存のため導入は停止しません。" else ""
             )
             null -> issues += CompatibilityIssue(
-                DiagnosticLevel.UNKNOWN,
-                "依存MODのバージョンを照合できません",
-                "「${dependency.name}」のバージョン情報または制約形式が不足しています。"
+                if (dependency.optional) DiagnosticLevel.WARNING else DiagnosticLevel.UNKNOWN,
+                if (dependency.optional) "任意依存MODのバージョンを照合できません" else "依存MODのバージョンを照合できません",
+                "「${dependency.name}」のバージョン情報または制約形式が不足しています。" +
+                    if (dependency.optional) " 任意依存のため導入は停止しません。" else ""
             )
         }
     }
