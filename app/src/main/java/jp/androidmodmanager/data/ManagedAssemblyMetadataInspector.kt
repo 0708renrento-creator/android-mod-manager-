@@ -23,13 +23,29 @@ data class AssemblyMemberReferenceEvidence(
     val declaringType: String,
     val assemblyName: String?,
     val memberName: String,
-    val kind: AssemblyMemberKind
+    val kind: AssemblyMemberKind,
+    val normalizedSignature: String? = null,
+    val signatureFingerprint: String? = null
+)
+
+data class AssemblyMethodDefinitionEvidence(
+    val name: String,
+    val normalizedSignature: String?,
+    val externallyVisible: Boolean
+)
+
+data class AssemblyFieldDefinitionEvidence(
+    val name: String,
+    val normalizedSignature: String?,
+    val externallyVisible: Boolean
 )
 
 data class AssemblyTypeDefinitionEvidence(
     val fullName: String,
     val methodNames: List<String>,
-    val fieldNames: List<String>
+    val fieldNames: List<String>,
+    val methods: List<AssemblyMethodDefinitionEvidence> = emptyList(),
+    val fields: List<AssemblyFieldDefinitionEvidence> = emptyList()
 )
 
 data class ManagedAssemblyMetadataEvidence(
@@ -244,7 +260,7 @@ object ManagedAssemblyMetadataInspector {
             bytes, strings, tableLayout, references, assemblyInfo.first
         )
         val rawTypeDefinitions = readTypeDefinitions(
-            bytes, strings, blobs, tableLayout
+            bytes, strings, blobs, tableLayout, rawTypeReferences, assemblyInfo.first
         )
         val memberReferences = readMemberReferences(
             bytes, strings, blobs, tableLayout, rawTypeReferences, rawTypeDefinitions, assemblyInfo.first
@@ -576,7 +592,9 @@ object ManagedAssemblyMetadataInspector {
         bytes: ByteArray,
         strings: StreamInfo,
         blobs: StreamInfo,
-        layout: TableLayout
+        layout: TableLayout,
+        typeReferences: List<AssemblyTypeReferenceEvidence>,
+        ownAssemblyName: String?
     ): List<AssemblyTypeDefinitionEvidence> {
         val table = 2
         val start = layout.rowStarts[table]
@@ -612,17 +630,16 @@ object ManagedAssemblyMetadataInspector {
             val name = nameIndex?.let { readHeapString(bytes, strings, it) }.orEmpty()
             val namespace = namespaceIndex?.let { readHeapString(bytes, strings, it) }.orEmpty()
             rawTypes += RawType(
-                fullName = if (name.isBlank()) "" else if (namespace.isBlank()) name else "$namespace.$name",
+                fullName = if (name.isBlank()) "" else if (namespace.isBlank()) name else namespace + "." + name,
                 firstField = firstField ?: 0,
                 firstMethod = firstMethod ?: 0
             )
         }
 
-        fun mapMemberRows(first: Int, endExclusive: Int, pointerTable: Int, pointerWidth: Int, targetCount: Int): IntRange {
+        fun memberRows(first: Int, endExclusive: Int, targetCount: Int): IntRange {
             if (first <= 0 || endExclusive <= first || first > targetCount + 1) return IntRange.EMPTY
             val last = minOf(endExclusive - 1, targetCount)
-            if (last < first) return IntRange.EMPTY
-            return first..last
+            return if (last < first) IntRange.EMPTY else first..last
         }
 
         fun resolvePointer(pointerTable: Int, pointerWidth: Int, index: Int): Int? {
@@ -632,24 +649,48 @@ object ManagedAssemblyMetadataInspector {
             return readIndex(bytes, pointerStart + (index - 1) * layout.rowSizes[pointerTable], pointerWidth)
         }
 
-        fun readFieldName(fieldIndex: Int): String? {
+        fun readField(fieldIndex: Int): AssemblyFieldDefinitionEvidence? {
             val actual = resolvePointer(3, fieldPointerWidth, fieldIndex) ?: return null
             if (actual <= 0 || actual > layout.rowCounts[4]) return null
             val fieldStart = layout.rowStarts[4]
             if (fieldStart < 0) return null
             val fieldRow = fieldStart + (actual - 1) * layout.rowSizes[4]
+            val flags = readIndex(bytes, fieldRow, 2) ?: return null
             val nameIndex = readIndex(bytes, fieldRow + 2, stringWidth) ?: return null
-            return readHeapString(bytes, strings, nameIndex).takeIf(String::isNotBlank)?.take(MAX_NAME_LENGTH)
+            val signatureIndex = readIndex(bytes, fieldRow + 2 + stringWidth, heapIndexSize(layout.heapSizes, 2))
+                ?: return null
+            val name = readHeapString(bytes, strings, nameIndex).take(MAX_NAME_LENGTH)
+            if (name.isBlank()) return null
+            val rawSignature = readHeapBlob(bytes, blobs, signatureIndex) ?: return null
+            AssemblyFieldDefinitionEvidence(
+                name = name,
+                normalizedSignature = normalizeMemberSignature(
+                    rawSignature, AssemblyMemberKind.FIELD, typeReferences, rawTypes.map { it.fullName }
+                ),
+                externallyVisible = (flags and 0x7) in setOf(4, 5, 6)
+            )
         }
 
-        fun readMethodName(methodIndex: Int): String? {
+        fun readMethod(methodIndex: Int): AssemblyMethodDefinitionEvidence? {
             val actual = resolvePointer(5, methodPointerWidth, methodIndex) ?: return null
             if (actual <= 0 || actual > layout.rowCounts[6]) return null
             val methodStart = layout.rowStarts[6]
             if (methodStart < 0) return null
             val methodRow = methodStart + (actual - 1) * layout.rowSizes[6]
+            val flags = readIndex(bytes, methodRow + 6, 2) ?: return null
             val nameIndex = readIndex(bytes, methodRow + 8, stringWidth) ?: return null
-            return readHeapString(bytes, strings, nameIndex).takeIf(String::isNotBlank)?.take(MAX_NAME_LENGTH)
+            val signatureIndex = readIndex(bytes, methodRow + 8 + stringWidth, heapIndexSize(layout.heapSizes, 2))
+                ?: return null
+            val name = readHeapString(bytes, strings, nameIndex).take(MAX_NAME_LENGTH)
+            if (name.isBlank()) return null
+            val rawSignature = readHeapBlob(bytes, blobs, signatureIndex) ?: return null
+            AssemblyMethodDefinitionEvidence(
+                name = name,
+                normalizedSignature = normalizeMemberSignature(
+                    rawSignature, AssemblyMemberKind.METHOD, typeReferences, rawTypes.map { it.fullName }
+                ),
+                externallyVisible = (flags and 0x7) in setOf(4, 5, 6)
+            )
         }
 
         return buildList {
@@ -657,15 +698,15 @@ object ManagedAssemblyMetadataInspector {
                 val next = rawTypes.getOrNull(index + 1)
                 val fieldEnd = next?.firstField ?: (fieldCount + 1)
                 val methodEnd = next?.firstMethod ?: (methodCount + 1)
-                val fields = mapMemberRows(type.firstField, fieldEnd, 3, fieldPointerWidth, fieldCount)
-                    .mapNotNull(::readFieldName).distinct()
-                val methods = mapMemberRows(type.firstMethod, methodEnd, 5, methodPointerWidth, methodCount)
-                    .mapNotNull(::readMethodName).distinct()
+                val fields = memberRows(type.firstField, fieldEnd, fieldCount).mapNotNull(::readField)
+                val methods = memberRows(type.firstMethod, methodEnd, methodCount).mapNotNull(::readMethod)
                 add(
                     AssemblyTypeDefinitionEvidence(
                         fullName = type.fullName,
-                        methodNames = methods,
-                        fieldNames = fields
+                        methodNames = methods.map { it.name }.distinct(),
+                        fieldNames = fields.map { it.name }.distinct(),
+                        methods = methods,
+                        fields = fields
                     )
                 )
             }
@@ -697,8 +738,8 @@ object ManagedAssemblyMetadataInspector {
                 val signatureIndex = readIndex(bytes, row + parentWidth + stringWidth, blobWidth) ?: return@repeat
                 val name = readHeapString(bytes, strings, nameIndex).take(MAX_NAME_LENGTH)
                 if (name.isBlank()) return@repeat
-                val signature = readHeapBlob(bytes, blobs, signatureIndex) ?: return@repeat
-                if (signature.isEmpty()) return@repeat
+                val rawSignature = readHeapBlob(bytes, blobs, signatureIndex) ?: return@repeat
+                if (rawSignature.isEmpty()) return@repeat
                 val tag = parent and 0x7
                 val parentRow = parent ushr 3
                 val owner = when (tag) {
@@ -711,24 +752,196 @@ object ManagedAssemblyMetadataInspector {
                     else -> null
                 } ?: return@repeat
                 if (owner.first.isBlank()) return@repeat
+                val kind = if ((rawSignature[0].toInt() and 0xff) == FIELD_SIGNATURE_CALLING_CONVENTION) {
+                    AssemblyMemberKind.FIELD
+                } else {
+                    AssemblyMemberKind.METHOD
+                }
                 add(
                     AssemblyMemberReferenceEvidence(
                         declaringType = owner.first,
                         assemblyName = owner.second,
                         memberName = name,
-                        kind = if ((signature[0].toInt() and 0xff) == FIELD_SIGNATURE_CALLING_CONVENTION) {
-                            AssemblyMemberKind.FIELD
-                        } else {
-                            AssemblyMemberKind.METHOD
-                        }
+                        kind = kind,
+                        normalizedSignature = normalizeMemberSignature(
+                            rawSignature, kind, typeReferences, typeDefinitions.map { it.fullName }
+                        ),
+                        signatureFingerprint = MessageDigest.getInstance("SHA-256").digest(rawSignature)
+                            .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
                     )
                 )
             }
         }.distinctBy {
             normalizeMetadataName(it.assemblyName.orEmpty()) + "|" +
                 normalizeMetadataName(it.declaringType) + "|" +
-                it.kind.name + "|" + it.memberName
+                it.kind.name + "|" + it.memberName + "|" + it.signatureFingerprint.orEmpty()
         }
+    }
+
+    /**
+     * Produces a token-independent representation for common ECMA-335 method and
+     * field signatures. Unknown or malformed element types return null so the analyzer
+     * never treats a partial decode as an exact match.
+     */
+    private fun normalizeMemberSignature(
+        signature: ByteArray,
+        kind: AssemblyMemberKind,
+        typeReferences: List<AssemblyTypeReferenceEvidence>,
+        typeDefinitionNames: List<String>
+    ): String? {
+        var cursor = 0
+
+        fun readCompressed(): Int? {
+            val decoded = readCompressedUInt(signature, cursor) ?: return null
+            cursor = decoded.second
+            return decoded.first
+        }
+
+        fun resolveTypeToken(encoded: Int): String? {
+            val row = encoded ushr 2
+            if (row <= 0) return null
+            return when (encoded and 0x3) {
+                0 -> typeDefinitionNames.getOrNull(row - 1)?.takeIf(String::isNotBlank)?.let { "D:" + it }
+                1 -> typeReferences.getOrNull(row - 1)?.fullName
+                    ?.takeIf(String::isNotBlank)?.let { "R:" + it }
+                else -> null
+            }
+        }
+
+        fun readSignedCompressed(): Int? {
+            val start = cursor
+            val raw = readCompressed() ?: return null
+            val byteCount = cursor - start
+            val valueBits = when (byteCount) {
+                1 -> 6
+                2 -> 13
+                4 -> 28
+                else -> return null
+            }
+            return if ((raw and 1) != 0) (raw ushr 1) - (1 shl valueBits) else (raw ushr 1)
+        }
+
+        fun readType(depth: Int = 0): String? {
+            if (depth > MAX_SIGNATURE_DEPTH || cursor >= signature.size) return null
+            val modifiers = mutableListOf<String>()
+            while (cursor < signature.size) {
+                val element = signature[cursor].toInt() and 0xff
+                if (element == 0x1f || element == 0x20) {
+                    cursor++
+                    val token = readCompressed() ?: return null
+                    val resolved = resolveTypeToken(token) ?: return null
+                    modifiers += (if (element == 0x1f) "modreq" else "modopt") + "(" + resolved + ")"
+                } else if (element == 0x45) {
+                    cursor++
+                    modifiers += "pinned"
+                } else {
+                    break
+                }
+            }
+            if (cursor >= signature.size) return null
+            val element = signature[cursor++].toInt() and 0xff
+            val value = when (element) {
+                0x01 -> "void"
+                0x02 -> "bool"
+                0x03 -> "char"
+                0x04 -> "i1"
+                0x05 -> "u1"
+                0x06 -> "i2"
+                0x07 -> "u2"
+                0x08 -> "i4"
+                0x09 -> "u4"
+                0x0a -> "i8"
+                0x0b -> "u8"
+                0x0c -> "r4"
+                0x0d -> "r8"
+                0x0e -> "string"
+                0x16 -> "typedref"
+                0x18 -> "native-i"
+                0x19 -> "native-u"
+                0x1c -> "object"
+                0x0f, 0x10 -> {
+                    val nested = readType(depth + 1) ?: return null
+                    (if (element == 0x0f) "ptr" else "byref") + "<" + nested + ">"
+                }
+                0x11, 0x12 -> {
+                    val token = readCompressed() ?: return null
+                    val resolved = resolveTypeToken(token) ?: return null
+                    (if (element == 0x11) "valuetype" else "class") + "<" + resolved + ">"
+                }
+                0x13, 0x1e -> {
+                    val index = readCompressed() ?: return null
+                    (if (element == 0x13) "!" else "!!") + index
+                }
+                0x1d -> {
+                    val nested = readType(depth + 1) ?: return null
+                    "szarray<" + nested + ">"
+                }
+                0x14 -> {
+                    val nested = readType(depth + 1) ?: return null
+                    val rank = readCompressed() ?: return null
+                    if (rank !in 1..32) return null
+                    val sizeCount = readCompressed() ?: return null
+                    if (sizeCount > rank) return null
+                    val sizes = (0 until sizeCount).map { readCompressed() ?: return null }
+                    val lowerCount = readCompressed() ?: return null
+                    if (lowerCount > rank) return null
+                    val lowerBounds = (0 until lowerCount).map { readSignedCompressed() ?: return null }
+                    "array<" + nested + ";rank=" + rank + ";sizes=" + sizes.joinToString(",") +
+                        ";lower=" + lowerBounds.joinToString(",") + ">"
+                }
+                0x15 -> {
+                    if (cursor >= signature.size) return null
+                    val classOrValue = signature[cursor++].toInt() and 0xff
+                    if (classOrValue != 0x11 && classOrValue != 0x12) return null
+                    val token = readCompressed() ?: return null
+                    val resolved = resolveTypeToken(token) ?: return null
+                    val argumentCount = readCompressed() ?: return null
+                    if (argumentCount !in 1..MAX_GENERIC_ARGUMENTS) return null
+                    val arguments = (0 until argumentCount).map {
+                        readType(depth + 1) ?: return null
+                    }
+                    "generic<" + (if (classOrValue == 0x11) "valuetype" else "class") + ":" +
+                        resolved + ";" + arguments.joinToString(",") + ">"
+                }
+                else -> return null // Function pointers / runtime-internal / unsupported elements.
+            }
+            return if (modifiers.isEmpty()) value else modifiers.joinToString("+") + "+" + value
+        }
+
+        if (kind == AssemblyMemberKind.FIELD) {
+            if (signature.isEmpty() || (signature[0].toInt() and 0xff) != FIELD_SIGNATURE_CALLING_CONVENTION) {
+                return null
+            }
+            cursor = 1
+            val fieldType = readType() ?: return null
+            if (cursor != signature.size) return null
+            return "field:" + fieldType
+        }
+
+        if (signature.isEmpty()) return null
+        val header = signature[cursor++].toInt() and 0xff
+        val callingConvention = header and 0x0f
+        if (callingConvention == FIELD_SIGNATURE_CALLING_CONVENTION || callingConvention > 0x05) return null
+        val genericArity = if ((header and 0x10) != 0) readCompressed() ?: return null else 0
+        val parameterCount = readCompressed() ?: return null
+        if (genericArity > MAX_GENERIC_ARGUMENTS || parameterCount > MAX_SIGNATURE_PARAMETERS) return null
+        val returnType = readType() ?: return null
+        val parameters = mutableListOf<String>()
+        var sentinelSeen = false
+        repeat(parameterCount) {
+            if (cursor < signature.size && (signature[cursor].toInt() and 0xff) == 0x41) {
+                if (sentinelSeen) return null
+                sentinelSeen = true
+                cursor++
+            }
+            parameters += readType() ?: return null
+        }
+        if (cursor != signature.size) return null
+        return "method[cc=" + callingConvention + ";generic=" + genericArity +
+            ";hasThis=" + ((header and 0x20) != 0) +
+            ";explicitThis=" + ((header and 0x40) != 0) +
+            ";sentinel=" + sentinelSeen + ";return=" + returnType +
+            ";parameters=" + parameters.joinToString(",") + "]"
     }
 
     private fun normalizeMetadataName(value: String): String =
@@ -939,4 +1152,7 @@ object ManagedAssemblyMetadataInspector {
     private const val ASSEMBLY_REF_PUBLIC_KEY_FLAG = 0x0001L
     private const val PUBLIC_KEY_TOKEN_BYTES = 8
     private const val MAX_NAME_LENGTH = 256
+    private const val MAX_SIGNATURE_DEPTH = 12
+    private const val MAX_SIGNATURE_PARAMETERS = 256
+    private const val MAX_GENERIC_ARGUMENTS = 64
 }
