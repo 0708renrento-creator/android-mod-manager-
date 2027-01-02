@@ -111,6 +111,71 @@ class AumodBepInExEntrypointAnalyzerTest {
     }
 
     @Test
+    fun rejectsPluginWithoutLoadOverride() {
+        val plugin = type(
+            "Plugin",
+            "BepInEx.Unity.IL2CPP.BasePlugin",
+            "BepInEx.Unity.IL2CPP",
+            hasLoadOverride = false
+        )
+        val report = AumodBepInExEntrypointAnalyzer.analyzeMetadata(
+            metadata("SampleMod", plugin, listOf("Plugin"))
+        )
+        assertEquals(AumodEntrypointStatus.PLUGIN_LOAD_OVERRIDE_MISSING, report.status)
+    }
+
+    @Test
+    fun rejectsAbstractStaticAndNonVirtualLoadMethods() {
+        val invalidCases = listOf(
+            type("AbstractLoad", "BepInEx.Unity.IL2CPP.BasePlugin", "BepInEx.Unity.IL2CPP", loadAbstract = true),
+            type("StaticLoad", "BepInEx.Unity.IL2CPP.BasePlugin", "BepInEx.Unity.IL2CPP", loadStatic = true),
+            type("NonVirtualLoad", "BepInEx.Unity.IL2CPP.BasePlugin", "BepInEx.Unity.IL2CPP", loadVirtual = false),
+            type("NewSlotLoad", "BepInEx.Unity.IL2CPP.BasePlugin", "BepInEx.Unity.IL2CPP", loadNewSlot = true)
+        )
+        invalidCases.forEach { plugin ->
+            val report = AumodBepInExEntrypointAnalyzer.analyzeMetadata(
+                metadata("SampleMod", plugin, listOf(plugin.fullName))
+            )
+            assertEquals(plugin.fullName + ": " + report.details, AumodEntrypointStatus.PLUGIN_LOAD_OVERRIDE_MISSING, report.status)
+        }
+    }
+
+    @Test
+    fun resolvesLoadOverrideInheritedFromPackagedManagedLibrary() {
+        val plugin = type(
+            "SamplePlugin",
+            base = "SampleShared.MobileBase",
+            baseAssembly = "SampleShared",
+            hasLoadOverride = false
+        )
+        val intermediate = type(
+            "SampleShared.MobileBase",
+            base = "BepInEx.Unity.IL2CPP.BasePlugin",
+            baseAssembly = "BepInEx.Unity.IL2CPP",
+            hasLoadOverride = true
+        )
+        val report = AumodBepInExEntrypointAnalyzer.analyzeMetadata(
+            metadata("SampleMod", plugin, listOf("SamplePlugin")),
+            listOf(metadata("SampleShared", intermediate, emptyList()))
+        )
+        assertEquals(AumodEntrypointStatus.VERIFIED_BEPINEX_IL2CPP_PLUGIN, report.status)
+    }
+
+    @Test
+    fun treatsUndecodableLoadSignatureAsUnknown() {
+        val plugin = type(
+            "Plugin",
+            "BepInEx.Unity.IL2CPP.BasePlugin",
+            "BepInEx.Unity.IL2CPP",
+            loadSignature = null
+        )
+        val report = AumodBepInExEntrypointAnalyzer.analyzeMetadata(
+            metadata("SampleMod", plugin, listOf("Plugin"))
+        )
+        assertEquals(AumodEntrypointStatus.PLUGIN_LOAD_OVERRIDE_UNKNOWN, report.status)
+    }
+
+    @Test
     fun rejectsPluginWithoutPublicParameterlessConstructor() {
         val plugin = type(
             "Plugin",
@@ -238,7 +303,13 @@ class AumodBepInExEntrypointAnalyzerTest {
         isAbstract: Boolean = false,
         isInterface: Boolean = false,
         baseTypeIsUnknown: Boolean = false,
-        hasPublicParameterlessConstructor: Boolean = true
+        hasPublicParameterlessConstructor: Boolean = true,
+        hasLoadOverride: Boolean = true,
+        loadSignature: String? = "method[cc=0;generic=0;hasThis=true;explicitThis=false;sentinel=false;return=void;parameters=]",
+        loadAbstract: Boolean = false,
+        loadStatic: Boolean = false,
+        loadVirtual: Boolean = true,
+        loadNewSlot: Boolean = false
     ) = AssemblyTypeDefinitionEvidence(
         fullName = name,
         methodNames = listOf("Load", ".ctor"),
@@ -255,15 +326,20 @@ class AumodBepInExEntrypointAnalyzerTest {
                     )
                 )
             }
-            add(
-                AssemblyMethodDefinitionEvidence(
-                    name = "Load",
-                    normalizedSignature = "method[cc=0;generic=0;hasThis=true;explicitThis=false;sentinel=false;return=void;parameters=]",
-                    externallyVisible = true,
-                    isPublic = true,
-                    isStatic = false
+            if (hasLoadOverride) {
+                add(
+                    AssemblyMethodDefinitionEvidence(
+                        name = "Load",
+                        normalizedSignature = loadSignature,
+                        externallyVisible = true,
+                        isPublic = true,
+                        isStatic = loadStatic,
+                        isAbstract = loadAbstract,
+                        isVirtual = loadVirtual,
+                        isNewSlot = loadNewSlot
+                    )
                 )
-            )
+            }
         },
         fields = emptyList(),
         baseTypeFullName = base,
