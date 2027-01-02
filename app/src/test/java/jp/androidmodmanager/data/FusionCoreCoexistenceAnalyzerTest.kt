@@ -93,6 +93,22 @@ class FusionCoreCoexistenceAnalyzerTest {
     }
 
     @Test
+    fun optionalDependencyVersionMismatchWarnsButDoesNotBlock() {
+        val result = FusionCoreCoexistenceAnalyzer.inspect(
+            incoming = mod(
+                "alpha",
+                dependencies = """[{"name":"optional-core","version":">=2.0.0","optional":true}]"""
+            ),
+            installed = listOf(mod("optional-core", version = "1.5.0"))
+        )
+
+        assertTrue(result.issues.any {
+            it.title == "任意依存MODのバージョンが不一致" && it.level == DiagnosticLevel.WARNING
+        })
+        assertFalse(result.issues.any { it.level == DiagnosticLevel.BLOCKING })
+    }
+
+    @Test
     fun missingDependencyIsUnknownAndDoesNotBlock() {
         val result = FusionCoreCoexistenceAnalyzer.inspect(
             incoming = mod("alpha", dependencies = """[{"name":"external-core","version":">=1.0.0"}]"""),
