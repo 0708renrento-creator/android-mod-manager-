@@ -233,3 +233,18 @@ A successful Chainloader log is not proof that every MOD feature works in-game. 
 - For SNR, explains that the official Android installation route is documented through Starlight. The checked SNR source targets .NET 6.0 and contains a Starlight Android safety-validation test comment; FusionCore's BepInEx Unity IL2CPP project targets .NET 10.0.
 - Does not automatically block SNR based only on a framework difference. A .NET 6.0 target alone does not prove incompatibility with a newer runtime; exact BepInEx / IL2CPP interop / HarmonyX / MonoMod API references and an actual FusionCore load test still need validation.
 - No Room schema migration. Debug builds use a separate phase20 application ID and preserve earlier phase app-private data.
+
+
+## Phase 21 — Exact managed assembly references
+
+- Replaces string-only dependency guesses with bounded ECMA-335 metadata parsing for valid managed PE files.
+- Maps PE section RVAs to file offsets and reads the CLR metadata root and the `#~` / `#-`, `#Strings`, and `#Blob` streams without loading or executing the DLL.
+- Reads the Assembly identity and AssemblyRef table entries, including reference name, four-part version, culture, flags, and public-key/token blob when present.
+- Resolves the assembly-level `System.Runtime.Versioning.TargetFrameworkAttribute` through TypeRef, MemberRef, and CustomAttribute metadata.
+- Keeps a bounded string-only fallback for incomplete or non-managed input, but labels it as unverified string evidence instead of an actual assembly reference.
+- Enforces bounds on metadata stream sizes, table row counts, heap reads, strings, blobs, and the number of displayed references.
+- Adds a synthetic managed-PE regression fixture to test real AssemblyRef versions and TargetFrameworkAttribute extraction, plus malformed-input and fallback tests.
+- No Room schema migration. Existing imported files, profiles, backups, install registry, ownership records, and previous app installations are preserved.
+- Debug builds use the distinct `.phase21` application ID so the new test build can be installed alongside earlier phase apps.
+
+**Phase 21 limitation:** exact AssemblyRef metadata is now visible, but this phase does not yet compare every method/type reference against the particular FusionCore runtime assemblies on the device. A reported version match alone cannot prove API compatibility or gameplay operation; the report remains UNKNOWN until runtime evidence is available.
