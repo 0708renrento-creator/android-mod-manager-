@@ -464,3 +464,14 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 - Event output stays bounded and does not include game chat, user account credentials, or message content. The copy is initiated only when the user presses the diagnostic copy button.
 - When Bootstrap ends with a recorded error, the app waits briefly for the error event to be written, then terminates only the isolated `:fusion_runtime` process. This clears stale Instrumentation and GameClassLoader state before the next attempt; a normal game Activity handoff does not trigger process termination.
 - Debug package uses `jp.androidmodmanager.phase38` and `0.38.0-phase38`; previous phase apps remain side by side.
+
+### Phase 39 — Embedded runtime APK integrity gate
+- Verify the final assembled APK contains the pinned ARM64 BepInEx and .NET runtime archives before uploading the CI artifact.
+- Check the embedded archives' SHA-256, required core files, ZIP CRCs, duplicate entries, path safety and bounded entry counts.
+- Check all 13 required ARM64 native libraries are present and non-empty.
+- Validate the optional il2cpp2mono archive when it is present; its absence does not block the normal IL2CPP runtime path.
+- The check reads package metadata and archive bytes only. It does not load or execute imported MODs, DLLs or native libraries.
+- CI uploads the APK only after unit tests, APK assembly and embedded-runtime verification all pass.
+- No Room schema migration, app-data format change, MOD install-path change or runtime launch behavior change.
+
+**Phase 39 validation boundary:** A complete APK proves only that the expected runtime components were packaged. It does not prove physical-device Bootstrap startup, Unity/IL2CPP initialization, Chainloader completion, individual MOD loading or gameplay behavior. These still require device testing.
