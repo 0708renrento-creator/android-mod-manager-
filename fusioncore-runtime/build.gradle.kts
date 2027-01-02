@@ -36,6 +36,7 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += "-std=c++20"
+                arguments += listOf("-DUPSTREAM_JNI_DIR=${upstreamMain.resolve("jni").absolutePath}")
             }
         }
     }
@@ -68,7 +69,6 @@ android {
         cmake {
             path = file("src/main/jni/CMakeLists.txt")
             version = "3.22.1"
-            arguments += listOf("-DUPSTREAM_JNI_DIR=${upstreamMain.resolve("jni").absolutePath}")
         }
     }
 
