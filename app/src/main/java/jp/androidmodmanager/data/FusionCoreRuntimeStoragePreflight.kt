@@ -131,7 +131,7 @@ internal object FusionCoreRuntimeStoragePreflight {
         val fusionRoot = File(externalRoot, "FusionCore")
         val appRuntimeRoot = appContext.getDir("fusion_runtime", Context.MODE_PRIVATE)
 
-        val inventory = inspectAssets(apkPaths)
+        val inventory = runCatching { inspectAssets(apkPaths) }.getOrNull()
             ?: return FusionCoreRuntimeStorageAnalyzer.analyze(
                 FusionCoreRuntimeStorageEvidence(
                     externalMounted = Environment.MEDIA_MOUNTED == Environment.getExternalStorageState(),
