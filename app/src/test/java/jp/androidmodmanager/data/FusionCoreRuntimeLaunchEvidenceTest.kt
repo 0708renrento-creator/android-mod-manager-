@@ -66,6 +66,89 @@ class FusionCoreRuntimeLaunchEvidenceTest {
     }
 
     @Test
+    fun reportsTheLastObservedBootstrapPhaseWhenBootstrapFails() {
+        val raw = event("LAUNCH_REQUESTED", 10_000L) +
+            event("BOOTSTRAP_START_ACCEPTED", 10_100L) +
+            event("BOOTSTRAP_ACTIVITY_CREATED", 10_200L) +
+            event("BOOTSTRAP_PHASE_PREPARING", 10_250L) +
+            event("BOOTSTRAP_PHASE_EXTRACTING_RUNTIME", 10_300L) +
+            event("BOOTSTRAP_PHASE_ERROR", 10_400L)
+        val report = analyze(raw, null, false)
+        assertEquals(FusionCoreRuntimeEvidenceState.BOOTSTRAP_FAILED_AT_PHASE, report.state)
+        assertTrue(report.message.contains("BOOTSTRAP_PHASE_EXTRACTING_RUNTIME"))
+    }
+
+    @Test
+    fun reportsGameContextPreparationFailure() {
+        val raw = bootstrapEvents() +
+            event("GAME_CONTEXT_PREPARATION_FAILED", 10_300L, "ClassNotFoundException")
+        assertEquals(
+            FusionCoreRuntimeEvidenceState.GAME_CONTEXT_PREPARATION_FAILED,
+            analyze(raw, null, false).state
+        )
+    }
+
+    @Test
+    fun reportsGameActivityHookInstallationFailure() {
+        val raw = bootstrapEvents() +
+            event("GAME_ACTIVITY_HOOK_INSTALLING", 10_300L) +
+            event("GAME_ACTIVITY_HOOK_INSTALL_FAILED", 10_400L, "NoSuchFieldException")
+        assertEquals(
+            FusionCoreRuntimeEvidenceState.GAME_ACTIVITY_HOOK_INSTALL_FAILED,
+            analyze(raw, null, false).state
+        )
+    }
+
+    @Test
+    fun reportsNativeInitializationGapAfterInstrumentationInstall() {
+        val raw = bootstrapEvents() +
+            event("GAME_INSTRUMENTATION_INSTALLED", 10_300L)
+        assertEquals(
+            FusionCoreRuntimeEvidenceState.FUSION_NATIVE_INITIALIZATION_INCOMPLETE,
+            analyze(raw, null, false).state
+        )
+    }
+
+    @Test
+    fun reportsGameApplicationInitializationFailure() {
+        val raw = bootstrapEvents() +
+            event("GAME_INSTRUMENTATION_INSTALLED", 10_300L) +
+            event("GAME_APPLICATION_INITIALIZING", 10_350L) +
+            event("GAME_APPLICATION_INITIALIZATION_FAILED", 10_400L, "InvocationTargetException")
+        assertEquals(
+            FusionCoreRuntimeEvidenceState.GAME_APPLICATION_INITIALIZATION_FAILED,
+            analyze(raw, null, false).state
+        )
+    }
+
+    @Test
+    fun reportsGameActivityInstantiationFailure() {
+        val raw = bootstrapEvents() +
+            event("GAME_ACTIVITY_INSTANTIATION_FAILED", 10_300L, "UnityPlayerActivity:ClassNotFoundException")
+        assertEquals(
+            FusionCoreRuntimeEvidenceState.GAME_ACTIVITY_LIFECYCLE_FAILED,
+            analyze(raw, null, false).state
+        )
+    }
+
+    @Test
+    fun reportsGameActivityCreateAndResumeFailures() {
+        val createFailure = bootstrapEvents() +
+            event("GAME_ACTIVITY_CREATE_FAILED", 10_300L, "UnityPlayerActivity:RuntimeException")
+        assertEquals(
+            FusionCoreRuntimeEvidenceState.GAME_ACTIVITY_LIFECYCLE_FAILED,
+            analyze(createFailure, null, false).state
+        )
+
+        val resumeFailure = bootstrapEvents() +
+            event("GAME_ACTIVITY_RESUME_FAILED", 10_300L, "UnityPlayerActivity:IllegalStateException")
+        assertEquals(
+            FusionCoreRuntimeEvidenceState.GAME_ACTIVITY_LIFECYCLE_FAILED,
+            analyze(resumeFailure, null, false).state
+        )
+    }
+
+    @Test
     fun reportsGameActivityThatNeverResumed() {
         val raw = bootstrapEvents() + event("GAME_ACTIVITY_CREATED", 10_300L, "UnityPlayerActivity")
         assertEquals(
