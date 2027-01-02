@@ -475,3 +475,15 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 - No Room schema migration, app-data format change, MOD install-path change or runtime launch behavior change.
 
 **Phase 39 validation boundary:** A complete APK proves only that the expected runtime components were packaged. It does not prove physical-device Bootstrap startup, Unity/IL2CPP initialization, Chainloader completion, individual MOD loading or gameplay behavior. These still require device testing.
+
+### Phase 40 — Safe runtime launch preflight
+- Before starting Bootstrap, calculate the uncompressed size of game APK `assets/` entries using the same scope as FusionCore's asset-copy routine.
+- Reuse the existing asset cache only when its `.fusion_copied` fingerprint matches the installed base/split APK contents.
+- Perform temporary create/write/sync/delete probes in the shared FusionCore directory and the app-private runtime directory.
+- Require Assets copy size plus 128 MiB shared-storage headroom, and 256 MiB app-private headroom on first runtime extraction (96 MiB when the managed .NET core files already exist).
+- Block startup with a distinct user-facing reason when storage is unmounted, unwritable, unreadable or below the required reserve. Unknown asset sizes fail closed.
+- Serialize concurrent launch calls, detect the dedicated `:fusion_runtime` process and apply an 8-second post-acceptance cooldown to prevent duplicate Bootstrap launches.
+- Add pure unit tests for storage thresholds, boundary values, overflow and exact runtime-process identity.
+- No Room schema migration, existing file/backup/profile format change, MOD install path change or FusionCore handoff/native routing modification.
+
+**Phase 40 validation boundary:** These checks reduce avoidable storage failures and duplicate launch requests. They do not prove physical-device Bootstrap startup, Unity/IL2CPP initialization, BepInEx Chainloader completion, plugin loading or gameplay operation. Device verification remains required.
