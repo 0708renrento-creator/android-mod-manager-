@@ -88,7 +88,7 @@ public class SafeUnityAssetCacheTest {
         File output = new File(temporary.getRoot(), "FusionCore/Assets");
         SafeUnityAssetCache.copyAssets(List.of(oldApk), output);
 
-        File backup = new File(output.getParentFile(), "." + output.getName() + ".fusioncore-assets-backup");
+        File backup = new File(output.getParentFile(), output.getName() + ".fusioncore-assets-backup");
         File sentinel = new File(output, ".fusioncore_asset_swap_in_progress");
         Files.write(sentinel.toPath(), "fusioncore-assets-v1".getBytes(StandardCharsets.UTF_8));
         Files.move(output.toPath(), backup.toPath());
@@ -110,7 +110,7 @@ public class SafeUnityAssetCacheTest {
         assertTrue(outside.mkdirs());
         File protectedFile = new File(outside, "keep.txt");
         Files.write(protectedFile.toPath(), "protected".getBytes(StandardCharsets.UTF_8));
-        File stage = new File(output.getParentFile(), "." + output.getName() + ".fusioncore-assets-stage");
+        File stage = new File(output.getParentFile(), output.getName() + ".fusioncore-assets-stage");
         stage.getParentFile().mkdirs();
         try {
             Files.createSymbolicLink(stage.toPath(), outside.toPath());
