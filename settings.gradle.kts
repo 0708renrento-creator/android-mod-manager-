@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "AmongUsModManager"
-include(":app")
+include(":app", ":fusioncore-runtime")

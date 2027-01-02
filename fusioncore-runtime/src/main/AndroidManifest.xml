@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="dev.allofus.fusioncore.BootstrapActivity"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:process=":fusion_runtime"
+            android:screenOrientation="locked"
+            android:theme="@style/Theme.Material3.Dark.NoActionBar" />
+        <activity
+            android:name="dev.allofus.fusioncore.StubActivity"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:process=":fusion_runtime"
+            android:theme="@style/UnityThemeSelector" />
+        <activity
+            android:name="dev.allofus.fusioncore.SecondaryStubActivity"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="standard"
+            android:process=":fusion_runtime"
+            android:theme="@style/UnityThemeSelector" />
+    </application>
+</manifest>

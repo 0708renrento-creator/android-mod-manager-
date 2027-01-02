@@ -13,8 +13,8 @@ android {
         applicationId = "jp.androidmodmanager"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.29.1-phase29.1"
+        versionCode = 31
+        versionName = "0.30.0-phase30"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -37,17 +37,19 @@ android {
         }
     }
 
-    // Keep the Phase 29.1 test app side-by-side with earlier phase builds. This avoids
+    // Keep the Phase 30 test app side-by-side with earlier phase builds. This avoids
     // uninstalling the old app when CI debug signing keys differ.
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".phase291"
+            applicationIdSuffix = ".phase30"
             versionNameSuffix = "-side-by-side"
         }
     }
 }
 
 dependencies {
+    implementation(project(":fusioncore-runtime"))
+
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     androidTestImplementation(composeBom)
