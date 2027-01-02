@@ -42,7 +42,8 @@ data class ManagedAssemblyMetadataEvidence(
     val diagnostics: List<String> = emptyList(),
     val typeReferences: List<AssemblyTypeReferenceEvidence> = emptyList(),
     val memberReferences: List<AssemblyMemberReferenceEvidence> = emptyList(),
-    val typeDefinitions: List<AssemblyTypeDefinitionEvidence> = emptyList()
+    val typeDefinitions: List<AssemblyTypeDefinitionEvidence> = emptyList(),
+    val apiSurfaceComplete: Boolean = false
 )
 
 /**
@@ -250,6 +251,11 @@ object ManagedAssemblyMetadataInspector {
         )
         val typeReferences = rawTypeReferences.filter { it.fullName.isNotBlank() }
         val typeDefinitions = rawTypeDefinitions.filter { it.fullName.isNotBlank() }
+        val apiSurfaceComplete = tableLayout.rowCounts[1] <= MAX_TYPE_REFERENCES &&
+            tableLayout.rowCounts[2] in 1..MAX_TYPE_DEFINITIONS &&
+            tableLayout.rowCounts[6] <= MAX_TOTAL_METHOD_DEFINITIONS &&
+            tableLayout.rowCounts[4] <= MAX_TOTAL_FIELD_DEFINITIONS &&
+            tableLayout.rowCounts[10] <= MAX_MEMBER_REFERENCES
 
         return ManagedAssemblyMetadataEvidence(
             targetFrameworkMonikers = targetFrameworks.distinct().take(MAX_FRAMEWORKS),
@@ -263,10 +269,12 @@ object ManagedAssemblyMetadataInspector {
                 if (rawTypeReferences.count { it.fullName.isBlank() } > 0) add("TypeRefテーブルの一部を解析できませんでした。")
                 if (tableLayout.rowCounts[10] > memberReferences.size) add("MemberRefテーブルの一部または未対応形式を省略しました。")
                 if (rawTypeDefinitions.count { it.fullName.isBlank() } > 0) add("TypeDefテーブルの一部を解析できませんでした。")
+                if (!apiSurfaceComplete) add("API定義一覧が安全な解析上限を超えたか、不完全なため、不在判定を省略します。")
             },
             typeReferences = typeReferences.take(MAX_TYPE_REFERENCES),
             memberReferences = memberReferences.take(MAX_MEMBER_REFERENCES),
-            typeDefinitions = typeDefinitions.take(MAX_TYPE_DEFINITIONS)
+            typeDefinitions = typeDefinitions.take(MAX_TYPE_DEFINITIONS),
+            apiSurfaceComplete = apiSurfaceComplete
         )
     }
 
@@ -914,6 +922,8 @@ object ManagedAssemblyMetadataInspector {
     private const val MAX_TYPE_REFERENCES = 2_000
     private const val MAX_MEMBER_REFERENCES = 4_000
     private const val MAX_TYPE_DEFINITIONS = 5_000
+    private const val MAX_TOTAL_METHOD_DEFINITIONS = 40_000
+    private const val MAX_TOTAL_FIELD_DEFINITIONS = 40_000
     private const val MAX_MEMBERS_PER_TYPE = 2_000
     private const val MAX_NESTED_TYPE_DEPTH = 8
     private const val FIELD_SIGNATURE_CALLING_CONVENTION = 0x06
