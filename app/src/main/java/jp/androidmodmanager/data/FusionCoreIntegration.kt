@@ -11,6 +11,7 @@ import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -186,6 +187,144 @@ class FusionCoreIntegration(private val context: Context) {
             }
 
             "FusionCoreへ導入しました：$destinationName"
+        }
+
+    /**
+     * Reads managed assembly identities from FusionCore runtime folders and installed plugins.
+     * This is metadata-only inspection: no DLL is loaded, executed, or modified.
+     */
+    suspend fun inspectAssemblyCompatibility(): FusionCoreAssemblyCompatibilityReport =
+        withContext(Dispatchers.IO) {
+            val root = resolveStorageRoot()
+            val gameFolder = root.findFile(AMONG_US_PACKAGE)?.takeIf { it.isDirectory }
+                ?: error("FusionCore内にAmong Usのゲームフォルダーが見つかりません")
+            val bepinexFolder = gameFolder.findFile("BepInEx")?.takeIf { it.isDirectory }
+                ?: error("FusionCore内にBepInExフォルダーが見つかりません")
+
+            val runtimeAssemblies = mutableListOf<FusionCoreAssemblyIdentity>()
+            val pluginAssemblies = mutableListOf<FusionCorePluginAssembly>()
+            val uninspectedFiles = mutableListOf<String>()
+            val searchedFolders = mutableListOf<String>()
+            var runtimeDllsSeen = 0
+            var pluginDllsSeen = 0
+            var scannedDllCount = 0
+            var visitedNodes = 0
+            var remainingBytes = MAX_ASSEMBLY_SCAN_BYTES
+            var scanTruncated = false
+
+            fun scanFolder(folderName: String, isPluginFolder: Boolean) {
+                val folder = bepinexFolder.findFile(folderName)?.takeIf { it.isDirectory }
+                searchedFolders += "BepInEx/$folderName"
+                if (folder == null) {
+                    uninspectedFiles += "BepInEx/$folderName（フォルダー未検出）"
+                    return
+                }
+
+                lateinit var visit: (DocumentFile, String, Int) -> Unit
+                visit = { node, relativePath, depth ->
+                    if (visitedNodes >= MAX_ASSEMBLY_SCAN_NODES ||
+                        scannedDllCount >= MAX_ASSEMBLY_SCAN_FILES ||
+                        remainingBytes <= 0L
+                    ) {
+                        scanTruncated = true
+                    } else if (depth > MAX_ASSEMBLY_SCAN_DEPTH) {
+                        scanTruncated = true
+                        uninspectedFiles += "$relativePath（フォルダー階層上限）"
+                    } else {
+                        visitedNodes++
+                        when {
+                            node.isFile && node.name.orEmpty().endsWith(".dll", ignoreCase = true) -> {
+                                scannedDllCount++
+                                if (isPluginFolder) pluginDllsSeen++ else runtimeDllsSeen++
+                                val readLimit = minOf(
+                                    MAX_ASSEMBLY_FILE_BYTES.toLong(),
+                                    remainingBytes
+                                ).toInt()
+                                val bytes = try {
+                                    readDocumentPrefix(node, readLimit)
+                                } catch (error: Exception) {
+                                    uninspectedFiles += "$relativePath（読み取り失敗：${error.message ?: "不明"}）"
+                                    ByteArray(0)
+                                }
+                                remainingBytes -= bytes.size.toLong()
+                                val pe = ManagedAssemblyInspector.inspect(bytes)
+                                if (pe.isPe && pe.managed == true) {
+                                    val evidence = ManagedAssemblyMetadataInspector.inspect(bytes)
+                                    val parsed = evidence.metadataParsed &&
+                                        !evidence.assemblyName.isNullOrBlank() &&
+                                        !evidence.assemblyVersion.isNullOrBlank()
+                                    if (isPluginFolder) {
+                                        pluginAssemblies += FusionCorePluginAssembly(
+                                            fileName = node.name.orEmpty(),
+                                            relativePath = relativePath,
+                                            assemblyName = evidence.assemblyName,
+                                            assemblyVersion = evidence.assemblyVersion,
+                                            references = evidence.assemblyReferences,
+                                            metadataParsed = parsed
+                                        )
+                                    } else if (parsed) {
+                                        runtimeAssemblies += FusionCoreAssemblyIdentity(
+                                            name = evidence.assemblyName!!,
+                                            version = evidence.assemblyVersion!!,
+                                            relativePath = relativePath,
+                                            isPlugin = false
+                                        )
+                                    }
+                                    if (!parsed) {
+                                        uninspectedFiles += "$relativePath（Assemblyメタデータを完全に解析できません）"
+                                    }
+                                } else {
+                                    if (isPluginFolder) {
+                                        pluginAssemblies += FusionCorePluginAssembly(
+                                            fileName = node.name.orEmpty(),
+                                            relativePath = relativePath,
+                                            assemblyName = null,
+                                            assemblyVersion = null,
+                                            references = emptyList(),
+                                            metadataParsed = false
+                                        )
+                                    }
+                                    uninspectedFiles += "$relativePath（managed PE DLLではないか、ヘッダーを確認できません）"
+                                }
+                                if (node.length() > bytes.size.toLong() && bytes.size >= readLimit) {
+                                    uninspectedFiles += "$relativePath（読み取り上限 ${readLimit / (1024 * 1024)}MB）"
+                                }
+                            }
+                            node.isDirectory -> {
+                                val children = runCatching {
+                                    node.listFiles().sortedBy { it.name.orEmpty().lowercase(Locale.ROOT) }
+                                }.getOrElse {
+                                    uninspectedFiles += "$relativePath（一覧を取得できません）"
+                                    emptyList()
+                                }
+                                children.forEach { child ->
+                                    if (!scanTruncated) {
+                                        val name = child.name.orEmpty()
+                                        if (name.isNotBlank() && name != "." && name != ".." && '/' !in name && '\\' !in name) {
+                                            visit(child, "$relativePath/$name", depth + 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                visit(folder, "BepInEx/$folderName", 0)
+            }
+
+            scanFolder("core", isPluginFolder = false)
+            scanFolder("interop", isPluginFolder = false)
+            scanFolder("plugins", isPluginFolder = true)
+
+            FusionCoreAssemblyCompatibilityAnalyzer.analyze(
+                runtimeAssemblies = runtimeAssemblies,
+                pluginAssemblies = pluginAssemblies,
+                runtimeDllsSeen = runtimeDllsSeen,
+                pluginDllsSeen = pluginDllsSeen,
+                uninspectedFiles = uninspectedFiles,
+                searchedFolders = searchedFolders,
+                scanTruncated = scanTruncated
+            )
         }
 
     /**
@@ -768,6 +907,23 @@ class FusionCoreIntegration(private val context: Context) {
      * Reads only the final maxBytes of a SAF document. Large or repeatedly appended logs
      * cannot cause an unbounded allocation.
      */
+    private fun readDocumentPrefix(document: DocumentFile, maxBytes: Int): ByteArray {
+        require(maxBytes > 0)
+        val input = context.contentResolver.openInputStream(document.uri)
+            ?: error("DLLファイルを開けません：" + (document.name ?: "unknown"))
+        val output = ByteArrayOutputStream(minOf(maxBytes, 64 * 1024))
+        input.use { source ->
+            val buffer = ByteArray(8 * 1024)
+            while (output.size() < maxBytes) {
+                val count = source.read(buffer, 0, minOf(buffer.size, maxBytes - output.size()))
+                if (count < 0) break
+                if (count == 0) continue
+                output.write(buffer, 0, count)
+            }
+        }
+        return output.toByteArray()
+    }
+
     private fun readDocumentTail(document: DocumentFile, maxBytes: Int): String {
         val ring = ByteArray(maxBytes)
         var writePosition = 0
@@ -923,6 +1079,11 @@ class FusionCoreIntegration(private val context: Context) {
         private const val MAX_PLUGIN_BYTES = 128L * 1024L * 1024L
         private const val MAX_PACKAGE_ARCHIVE_BYTES = 512L * 1024L * 1024L
         private const val MAX_RUNTIME_LOG_BYTES = 2 * 1024 * 1024
+        private const val MAX_ASSEMBLY_SCAN_NODES = 8_000
+        private const val MAX_ASSEMBLY_SCAN_FILES = 400
+        private const val MAX_ASSEMBLY_SCAN_DEPTH = 16
+        private const val MAX_ASSEMBLY_FILE_BYTES = 8 * 1024 * 1024
+        private const val MAX_ASSEMBLY_SCAN_BYTES = 128L * 1024L * 1024L
         private const val MAX_CRASH_LOG_BYTES = 96 * 1024
     }
 }
