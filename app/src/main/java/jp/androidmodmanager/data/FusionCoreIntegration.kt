@@ -61,7 +61,7 @@ class FusionCoreIntegration(private val context: Context) {
         require(root.isDirectory) { "FusionCoreフォルダーを選択してください" }
 
         val documentId = runCatching {
-            DocumentsContract.getTreeDocumentId(treeUri).replace('\\\\', '/').trimEnd('/')
+            DocumentsContract.getTreeDocumentId(treeUri).trimEnd('/')
         }.getOrNull()
 
         val isPrimaryFusionCoreRoot =
