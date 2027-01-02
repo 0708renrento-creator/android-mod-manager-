@@ -266,3 +266,18 @@ A successful Chainloader log is not proof that every MOD feature works in-game. 
 - Debug builds use the separate `.phase22` application ID.
 
 **Phase 22 limitation:** the scanner compares assembly identity and referenced versions, but it does not resolve every type/method signature against the target assemblies. A version match does not prove API compatibility or successful runtime loading. Continue to use the BepInEx log diagnostic and in-game testing for final confirmation.
+
+
+## Phase 23 — Type and member API presence diagnostics
+
+- Extends the read-only ECMA-335 parser to extract TypeRef, TypeDef, MethodDef and MemberRef metadata from managed PE files.
+- Resolves TypeRef assembly scopes, including AssemblyRef and nested TypeRef scopes, and records the assembly identity associated with each referenced type.
+- Reads the declared method and field names for locally defined types with bounded table and member counts.
+- Compares plugin type references against TypeDef entries observed in FusionCore `BepInEx/core`, `BepInEx/interop` and installed plugin DLLs.
+- Compares MemberRef method / field names against the methods / fields declared on the referenced type and reports type-not-found, method-not-found and field-not-found candidates separately from AssemblyRef version findings.
+- Shows API candidates in the existing FusionCore diagnostics card. The diagnostic is read-only and does not load, execute, patch or rewrite any DLL.
+- Adds synthetic managed-PE tests for TypeRef / TypeDef / MethodDef / MemberRef extraction and analyzer tests for missing types, missing methods and present methods.
+- No Room schema migration. Existing imported files, profiles, backups, ownership records, FusionCore settings and previous phase app data remain unchanged.
+- Debug builds use the separate `.phase23` application ID.
+
+**Phase 23 limitation:** this is a name-presence diagnostic, not a complete CLR binder or binary-compatibility proof. It does not yet compare overload signatures, method visibility, generic constraints, calling conventions, inherited/interface members, extension methods, type forwarders or runtime loader policy. A missing-name finding is therefore a review candidate, not an automatic install block or proof that a plugin cannot run.
