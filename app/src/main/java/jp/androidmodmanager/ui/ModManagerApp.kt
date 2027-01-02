@@ -7,6 +7,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -553,7 +555,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
             AlertDialog(
                 onDismissRequest = { pendingFusionPackage = null },
                 title = { Text("FusionCore導入前診断") },
-                text = { Text(diagnosticText) },
+                text = { Text(diagnosticText, modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) },
                 confirmButton = {
                     Button(
                         onClick = {
@@ -715,7 +717,7 @@ private fun HomePage(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF7DD6C1))
                         Spacer(Modifier.width(8.dp))
-                        Text("実装済み機能 · Phase 1〜16", fontWeight = FontWeight.Bold)
+                        Text("実装済み機能 · Phase 1〜17", fontWeight = FontWeight.Bold)
                     }
                     FeatureLine("ファイル選択・複数取り込み・書き出し")
                     FeatureLine("SHA-256による重複チェック")
