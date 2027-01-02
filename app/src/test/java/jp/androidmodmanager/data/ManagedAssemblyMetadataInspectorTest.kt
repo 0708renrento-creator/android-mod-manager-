@@ -46,6 +46,10 @@ class ManagedAssemblyMetadataInspectorTest {
         assertTrue(greeter.methods.first { it.name == ".ctor" }.isPublic)
         assertFalse(greeter.methods.first { it.name == ".ctor" }.isStatic)
         assertEquals(listOf("Sample.Api.Greeter"), evidence.bepInPluginAttributedTypeNames)
+        assertEquals(
+            listOf(BepInPluginAttributeEvidence("Sample.Api.Greeter", "sample.plugin", "Sample Plugin", "1.2.3", true)),
+            evidence.bepInPluginAttributes
+        )
         assertEquals(setOf(".ctor", "Initialize"), greeter.methodNames.toSet())
         assertEquals(
             listOf(".ctor", ".ctor", "Initialize", "MissingMethod", ".ctor"),
@@ -165,6 +169,16 @@ class ManagedAssemblyMetadataInspectorTest {
         val methodSignatureIndex = blobs.size()
         blobs.writeCompressed(methodSignature.size)
         blobs.write(methodSignature)
+        val pluginAttributeBlob = ByteArrayOutputStream().apply {
+            writeU16(1) // CustomAttribute prolog
+            writeSerString("sample.plugin")
+            writeSerString("Sample Plugin")
+            writeSerString("1.2.3")
+            writeU16(0) // Named argument count
+        }.toByteArray()
+        val pluginAttributeBlobIndex = blobs.size()
+        blobs.writeCompressed(pluginAttributeBlob.size)
+        blobs.write(pluginAttributeBlob)
 
         val tables = ByteArrayOutputStream().apply {
             writeU32(0) // Reserved
@@ -248,7 +262,7 @@ class ManagedAssemblyMetadataInspectorTest {
             // CustomAttribute row: BepInPlugin attribute applied to TypeDef row 2 (Greeter)
             writeU16((2 shl 5) or 3)
             writeU16((5 shl 3) or 3)
-            writeU16(0)
+            writeU16(pluginAttributeBlobIndex)
 
             // Assembly row: SuperNewRoles, Version=1.2.3.4
             writeU32(0x8004)
@@ -374,6 +388,12 @@ class ManagedAssemblyMetadataInspectorTest {
                 while (size() % 4 != 0) write(0)
             }
         }.toByteArray()
+    }
+
+    private fun ByteArrayOutputStream.writeSerString(value: String) {
+        val bytes = value.toByteArray(StandardCharsets.UTF_8)
+        writeCompressed(bytes.size)
+        write(bytes)
     }
 
     private fun ByteArrayOutputStream.writeCompressed(value: Int) {
