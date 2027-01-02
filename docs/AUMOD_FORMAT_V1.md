@@ -74,13 +74,15 @@ The digest below is illustrative; package builders must put the actual SHA-256 o
 - The target game version must be explicit; wildcard values are not accepted.
 - Exactly one file must use the entrypoint role. It must match entryAssembly and be a managed PE/CLR DLL.
 - Other managed assemblies use managed-library. Non-code payloads use asset or config.
+- For runtimeApi 1.0, the entryAssembly must contain at least one concrete class with a BepInEx.BepInPlugin custom attribute and a base-type chain that resolves to BepInEx.Unity.IL2CPP.BasePlugin. The chain may pass through managed-library assemblies declared in the same package.
+- The manager checks the entry class's CLR metadata without executing it. An unknown or incomplete metadata surface, unresolved TypeSpec base, missing plugin attribute, or different loader base class is not accepted for AUMOD deployment.
 - Native .so libraries, Windows executables, APK/DEX/JAR payloads, common script/bytecode extensions, and DLLs mislabelled as assets/config are rejected. Asset/config payloads are also checked for common PE, ELF, DEX, Mach-O, Java class, WebAssembly, nested archive, gzip and shell-script signatures.
 - Payload count is capped at 128; managed assemblies at 16; archive entries at 256; one payload file at 128 MiB; total expanded payload at 256 MiB; manifest at 256 KiB; archive at 512 MiB.
 - IDs are stable lowercase identifiers. Dependency IDs and conflict IDs must be unique.
 
 ## Safety and compatibility boundary
 
-The validator reads ZIP entries, hashes and PE/CLR headers without extracting files or executing code. It caps JSON nesting at 64 levels, rejects file/directory path-prefix collisions, and rechecks the archive SHA-256 after scanning to detect concurrent modification. A managed DLL must map the CLR data directory to a valid CLR header and a BSJB metadata-root signature. A valid report means only that the package structure, target declaration, managed entrypoint header and declared payload hashes are internally consistent.
+The validator reads ZIP entries, hashes and PE/CLR headers without extracting files or executing code. It caps JSON nesting at 64 levels, rejects file/directory path-prefix collisions, and rechecks the archive SHA-256 after scanning to detect concurrent modification. A managed DLL must map the CLR data directory to a valid CLR header and a BSJB metadata-root signature. The initial package inspector's valid report means only that the package structure, target declaration, managed entrypoint header and declared payload hashes are internally consistent. Before AUMOD deployment, Phase 34 also runs the BepInEx entrypoint metadata check described above. Neither result proves successful runtime binding or in-game operation.
 
 It does not prove that:
 - a custom Android MOD runtime is present or operational;
@@ -89,7 +91,7 @@ It does not prove that:
 - the MOD loads in the game process;
 - gameplay features work or are safe in a live match.
 
-The custom game-process runtime and its integration with the game launcher are later milestones. Phase 26 does not install AUMOD content into FusionCore or claim independent launch support. Existing ZIP/DLL/FusionCore workflows remain separate and unchanged.
+The embedded FusionCore runtime and AUMOD payload deployment now exist in later phases. Phase 34 verifies the static BepInEx IL2CPP plugin entrypoint shape before deployment, but the AUMOD runtime API handshake, physical-device CoreCLR/IL2CPP startup, Chainloader plugin discovery, and in-game behavior are still not verified. Existing ZIP/DLL/FusionCore workflows remain separate and unchanged.
 
 ## Next runtime milestones
 
