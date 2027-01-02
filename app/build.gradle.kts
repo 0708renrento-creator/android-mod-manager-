@@ -36,6 +36,15 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    // Keep the Phase 14 test app side-by-side with Phase 13. This avoids
+    // uninstalling the old app when CI debug signing keys differ.
+    buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".phase14"
+            versionNameSuffix = "-side-by-side"
+        }
+    }
 }
 
 dependencies {
