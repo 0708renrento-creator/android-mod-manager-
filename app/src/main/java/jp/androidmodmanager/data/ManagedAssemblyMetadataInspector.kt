@@ -633,14 +633,19 @@ object ManagedAssemblyMetadataInspector {
         data class RawType(
             val fullName: String,
             val firstField: Int,
-            val firstMethod: Int
+            val firstMethod: Int,
+            val extendsCodedIndex: Int,
+            val isAbstract: Boolean,
+            val isInterface: Boolean
         )
         val rawTypes = mutableListOf<RawType>()
         repeat(minOf(count, MAX_TYPE_DEFINITIONS)) { index ->
             val row = start + index * rowSize
+            val flags = readIndex(bytes, row, 4) ?: 0
             val nameIndex = readIndex(bytes, row + 4, stringWidth)
             val namespaceIndex = readIndex(bytes, row + 4 + stringWidth, stringWidth)
             val extendsOffset = row + 4 + stringWidth * 2
+            val extends = readIndex(bytes, extendsOffset, extendsWidth) ?: 0
             val fieldListOffset = extendsOffset + extendsWidth
             val firstField = readIndex(bytes, fieldListOffset, fieldIndexWidth)
             val firstMethod = readIndex(bytes, fieldListOffset + fieldIndexWidth, methodIndexWidth)
@@ -649,7 +654,10 @@ object ManagedAssemblyMetadataInspector {
             rawTypes += RawType(
                 fullName = if (name.isBlank()) "" else if (namespace.isBlank()) name else namespace + "." + name,
                 firstField = firstField ?: 0,
-                firstMethod = firstMethod ?: 0
+                firstMethod = firstMethod ?: 0,
+                extendsCodedIndex = extends,
+                isAbstract = (flags and 0x80) != 0,
+                isInterface = (flags and 0x20) != 0
             )
         }
 
@@ -719,13 +727,25 @@ object ManagedAssemblyMetadataInspector {
                 val methodEnd = next?.firstMethod ?: (methodCount + 1)
                 val fields = memberRows(type.firstField, fieldEnd, fieldCount).mapNotNull(::readField)
                 val methods = memberRows(type.firstMethod, methodEnd, methodCount).mapNotNull(::readMethod)
+                val baseRow = type.extendsCodedIndex ushr 2
+                val base = when (type.extendsCodedIndex and 0x3) {
+                    0 -> rawTypes.getOrNull(baseRow - 1)?.fullName?.takeIf(String::isNotBlank)
+                        ?.let { it to ownAssemblyName }
+                    1 -> typeReferences.getOrNull(baseRow - 1)?.takeIf { it.fullName.isNotBlank() }
+                        ?.let { it.fullName to it.assemblyName }
+                    else -> null // TypeSpec and unsupported coded-index kinds remain unknown.
+                }
                 add(
                     AssemblyTypeDefinitionEvidence(
                         fullName = type.fullName,
                         methodNames = methods.map { it.name }.distinct(),
                         fieldNames = fields.map { it.name }.distinct(),
                         methods = methods,
-                        fields = fields
+                        fields = fields,
+                        baseTypeFullName = base?.first,
+                        baseTypeAssemblyName = base?.second,
+                        isAbstract = type.isAbstract,
+                        isInterface = type.isInterface
                     )
                 )
             }
