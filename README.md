@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 29.1
+# Among Us MOD Manager (Android) — Phase 30
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -104,9 +104,9 @@ APK output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions runs JVM
 
 ## Important safety and platform limits
 
-This app manages files and reads descriptive metadata only. It does not execute imported binaries, install imported APKs, patch Among Us, bypass anti-cheat, or inject code into another process. A Windows-native DLL is not an Android plugin. A managed .NET DLL may still be incompatible: identifying an assembly or AnyCPU-like binary does not prove it was built for Among Us Android or approved by the target launcher. Android restricts access to another app's private data.
+This app can now build and start a pinned FusionCore-derived ARM64 runtime inside its own isolated `:fusion_runtime` process. When a user explicitly installs a managed plugin into the FusionCore/BepInEx plugins directory and starts the game through the embedded runtime, that plugin DLL may execute as game code. Only install code from sources you trust. A Windows-native DLL is not an Android plugin, and a managed .NET DLL may still be incompatible with the exact Android Among Us build, IL2CPP bindings, BepInEx Fusion version, or game version. The app does not convert arbitrary PC DLLs, modify the Among Us APK, bypass anti-cheat, or gain access to another app's private data.
 
-7z/RAR extraction, automatic transfer of arbitrary imported MOD files to Starlight, execution of user-supplied binaries, and automatic activation of custom files are not implemented. Starlight must be used to choose a MOD that its public Android build supports. Unknown files are never auto-executed. A Compatible result means no conflict was found in the inspected declarations; it does not guarantee runtime compatibility. A successful CI build confirms compilation and unit tests only; physical-device installation, real v5 database migration on a device, token storage, private-repository access, background scheduling, and runtime behavior still require physical-device testing.
+The embedded runtime build is a new launch path, not proof that every plugin works. AUMOD v1 is still a validated package format at this milestone; automatic AUMOD deployment and runtime handshake are not yet implemented. 7z/RAR extraction and automatic transfer of arbitrary files into Starlight are not implemented. Starlight's public catalogue path and the external FusionCore launcher remain separate options. A Compatible result is only a static diagnostic, not a guarantee of gameplay compatibility. CI success confirms compilation and unit tests; physical-device bootstrap, IL2CPP initialization, CoreCLR startup, BepInEx Chainloader completion, plugin load, and in-game behavior still require testing.
 
 ## Backup limits
 
@@ -332,7 +332,7 @@ Full notes: [docs/Phase25_SNR_FusionCore_Analysis_JA.md](docs/Phase25_SNR_Fusion
 
 Specification: [docs/AUMOD_FORMAT_V1.md](docs/AUMOD_FORMAT_V1.md).
 
-**Phase 26 boundary:** a valid AUMOD report confirms the package's declared metadata and payload integrity only. The custom game-process runtime, AUMOD installation, independent game launch, FusionCore fork integration, and physical-device gameplay test remain future work.
+**Phase 26–30 boundary:** AUMOD validation confirms package structure, declared target metadata, and payload integrity only. Phase 30 now embeds a pinned FusionCore-derived runtime and provides an internal Bootstrap launch path, but AUMOD deployment, a versioned AUMOD runtime handshake, physical-device bootstrap, IL2CPP/CoreCLR initialization, Chainloader completion, and in-game MOD behavior remain unverified.
 
 
 ## Phase 27 — validation hardening and scan memory controls
@@ -361,3 +361,15 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 - FusionCoreは別アプリとして起動します。非公開のBootstrapActivityを外部から呼び出す実装はしていません。
 - 静的チェック通過は実際のランタイム起動、MODロード、ゲーム内動作を保証しません。実機テストが必要です。
 - SuperNewRolesの.NET 6向けDLLがFusionCoreの.NET 10実行環境でそのまま動作するとは判定しません。
+
+
+### Phase 30 — FusionCore-derived runtime embedded in the app
+- Pins the upstream FusionCore source as a Git submodule at `37cd79c057a3807d885f9010a7ec1d9a54f2c2fa` and builds it as an Android Library module.
+- Includes FusionCore's ARM64 native libraries, CoreCLR runtime assets, BepInEx Fusion assets, Java/Kotlin bootstrap code, and CMake targets in the MOD Manager build.
+- Keeps Bootstrap and game stub activities non-exported and starts Bootstrap from the manager's own `:fusion_runtime` process; the existing external FusionCore launcher remains available separately.
+- Removes the upstream library's fixed application-ID assumptions from the activity handoff and uses the actual host application package name.
+- Adds an ARM64 / Among Us APK ABI / storage-permission launch gate. The embedded runtime requires Android's all-files access permission on Android 11+ because FusionCore uses the shared `/FusionCore` data directory.
+- Preserves existing MOD files, profiles, backups, install ownership records, and Room schema. Debug app ID is `jp.androidmodmanager.phase30`; app-private settings do not automatically migrate from earlier phase apps.
+- FusionCore is GPL-3.0. See [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md) before redistributing a combined APK.
+
+**Phase 30 verification boundary:** even after CI passes, the build alone does not prove an Android device can start the embedded Bootstrap, initialize IL2CPP/CoreCLR, complete BepInEx Chainloader, or load a gameplay MOD. AUMOD installation and a runtime API handshake are later work.
