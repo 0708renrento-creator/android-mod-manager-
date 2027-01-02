@@ -16,7 +16,10 @@ data class FusionCoreDeploymentPreflight(
     val modVersion: String?,
     val targetGameVersion: String?,
     val loader: String?,
-    val issues: List<CompatibilityIssue>
+    val issues: List<CompatibilityIssue>,
+    val inspectedManagedModCount: Int = 0,
+    val uninspectedManagedModCount: Int = 0,
+    val untrackedExternalModCount: Int = 0
 ) {
     val blocksInstallation: Boolean
         get() = state == CompatibilityState.INCOMPATIBLE
@@ -30,7 +33,10 @@ object FusionCoreDeploymentAnalyzer {
     fun assess(
         file: ImportedFile,
         metadata: ModMetadata,
-        installedGameVersion: String?
+        installedGameVersion: String?,
+        installedMods: List<FusionCoreModSnapshot> = emptyList(),
+        uninspectedManagedModCount: Int = 0,
+        untrackedExternalModCount: Int = 0
     ): FusionCoreDeploymentPreflight {
         val issues = mutableListOf<CompatibilityIssue>()
 
@@ -187,6 +193,15 @@ object FusionCoreDeploymentAnalyzer {
             )
         }
 
+        val coexistence = FusionCoreCoexistenceAnalyzer.inspect(
+            incoming = FusionCoreModSnapshot.fromMetadata(metadata),
+            installed = installedMods,
+            uninspectedManagedModCount = uninspectedManagedModCount,
+            untrackedExternalModCount = untrackedExternalModCount,
+            installedGameVersion = installedGameVersion
+        )
+        issues += coexistence.issues
+
         // A clean static scan must never be presented as a runtime compatibility guarantee.
         unknown(
             "実機での動作・承認状態は未確認",
@@ -205,7 +220,10 @@ object FusionCoreDeploymentAnalyzer {
             modVersion = metadata.version,
             targetGameVersion = gameTarget,
             loader = loader,
-            issues = issues.distinct()
+            issues = issues.distinct(),
+            inspectedManagedModCount = coexistence.inspectedManagedModCount,
+            uninspectedManagedModCount = coexistence.uninspectedManagedModCount,
+            untrackedExternalModCount = coexistence.untrackedExternalModCount
         )
     }
 

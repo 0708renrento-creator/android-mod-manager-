@@ -16,6 +16,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.Locale
 
 data class FusionCoreStatus(
     val installed: Boolean,
@@ -118,6 +119,15 @@ class FusionCoreIntegration(private val context: Context) {
             val bepinexFolder = ensureDirectory(gameFolder, "BepInEx")
             val pluginsFolder = ensureDirectory(bepinexFolder, "plugins")
             val destinationName = sanitizeDllName(file.displayName)
+            val coexistence = coexistenceFor(
+                incoming = FusionCoreModSnapshot.fromMetadata(metadata, listOf(destinationName)),
+                skipRootPath = destinationName
+            )
+            require(coexistence.issues.none { it.level == DiagnosticLevel.BLOCKING }) {
+                "既存MODとの競合を検出したため導入を停止しました：\n" +
+                    coexistence.issues.filter { it.level == DiagnosticLevel.BLOCKING }
+                        .joinToString("\n") { it.title + "：" + it.message }
+            }
 
             val existing = pluginsFolder.findFile(destinationName)
             if (existing != null) {
@@ -161,7 +171,8 @@ class FusionCoreIntegration(private val context: Context) {
                             sha256 = expectedHash,
                             sizeBytes = file.sizeBytes
                         )
-                    )
+                    ),
+                    modSnapshot = FusionCoreModSnapshot.fromMetadata(metadata, listOf(destinationName))
                 )
             } catch (error: Throwable) {
                 val removed = runCatching { destination.delete() }.getOrDefault(false)
@@ -176,6 +187,29 @@ class FusionCoreIntegration(private val context: Context) {
 
             "FusionCoreへ導入しました：$destinationName"
         }
+
+    /**
+     * Runs the same current-install-set compatibility check shown before deployment.
+     * The archive hash is verified so the report belongs to the selected file.
+     */
+    suspend fun analyzeManagedPackage(
+        file: ImportedFile,
+        metadata: ModMetadata,
+        installedGameVersion: String?
+    ): FusionCoreDeploymentPreflight = withContext(Dispatchers.IO) {
+        require(file.fileType.equals("ZIP", ignoreCase = true)) {
+            "FusionCoreのパッケージ導入にはZIPファイルが必要です"
+        }
+        val source = File(file.storedPath)
+        require(source.isFile && source.length() == file.sizeBytes) {
+            "元のMOD ZIPが見つからないか、サイズが一致しません"
+        }
+        val expectedHash = file.sha256.lowercase()
+        require(expectedHash.matches(Regex("[a-f0-9]{64}")) && hashFile(source) == expectedHash) {
+            "取り込み後にZIPが変更された可能性があります。もう一度取り込んでください"
+        }
+        deploymentPreflight(file, metadata, installedGameVersion, expectedHash)
+    }
 
     /**
      * Installs a ZIP containing managed .NET plugins and their relative resource files.
@@ -203,10 +237,11 @@ class FusionCoreIntegration(private val context: Context) {
 
         val currentGame = GameIntegration(context).checkInstalled()
         val packageMetadata = ModAnalyzer(context).analyze(file)
-        val preflight = FusionCoreDeploymentAnalyzer.assess(
+        val preflight = deploymentPreflight(
             file,
             packageMetadata,
-            currentGame.versionName.takeIf { currentGame.installed }
+            currentGame.versionName.takeIf { currentGame.installed },
+            expectedArchiveHash
         )
         require(!preflight.blocksInstallation) {
             "導入前診断で停止しました：\n" + preflight.blockingSummary()
@@ -291,7 +326,8 @@ class FusionCoreIntegration(private val context: Context) {
                     persistManagedInstall(
                         rootPath = packageName,
                         displayName = file.displayName,
-                        files = managedFiles
+                        files = managedFiles,
+                        modSnapshot = FusionCoreModSnapshot.fromMetadata(packageMetadata)
                     )
                 }
             } catch (error: Throwable) {
@@ -500,6 +536,93 @@ class FusionCoreIntegration(private val context: Context) {
         return bepinex.findFile("plugins")?.takeIf { it.isDirectory }
     }
 
+    private data class CoexistenceContext(
+        val issues: List<CompatibilityIssue>,
+        val inspectedSnapshots: List<FusionCoreModSnapshot>,
+        val uninspectedManagedModCount: Int,
+        val untrackedExternalModCount: Int
+    )
+
+    private fun deploymentPreflight(
+        file: ImportedFile,
+        metadata: ModMetadata,
+        installedGameVersion: String?,
+        expectedArchiveHash: String
+    ): FusionCoreDeploymentPreflight {
+        val candidateRoot = createPackageFolderName(file.displayName, expectedArchiveHash)
+        val records = readManagedInstallRecords()
+        val coexistence = coexistenceFor(
+            incoming = FusionCoreModSnapshot.fromMetadata(metadata),
+            skipRootPath = candidateRoot,
+            records = records,
+            installedGameVersion = installedGameVersion
+        )
+        return FusionCoreDeploymentAnalyzer.assess(
+            file = file,
+            metadata = metadata,
+            installedGameVersion = installedGameVersion,
+            installedMods = coexistence.inspectedSnapshots,
+            uninspectedManagedModCount = coexistence.uninspectedManagedModCount,
+            untrackedExternalModCount = coexistence.untrackedExternalModCount
+        )
+    }
+
+    private fun coexistenceFor(
+        incoming: FusionCoreModSnapshot,
+        skipRootPath: String?,
+        records: List<FusionCoreManagedInstall> = readManagedInstallRecords(),
+        installedGameVersion: String? = GameIntegration(context).checkInstalled().versionName
+    ): CoexistenceContext {
+        val existing = records.filterNot { it.rootPath == skipRootPath }
+        val snapshots = mutableListOf<FusionCoreModSnapshot>()
+        var uninspected = 0
+        existing.forEach { record ->
+            val snapshot = record.modSnapshot
+            if (snapshot == null || (snapshot.modId.isNullOrBlank() && snapshot.modName.isNullOrBlank())) {
+                uninspected++
+            } else {
+                val recordedDllNames = record.files
+                    .map { it.relativePath.substringAfterLast('/') }
+                    .filter { it.endsWith(".dll", ignoreCase = true) }
+                snapshots += snapshot.copy(
+                    dllNames = (snapshot.dllNames + recordedDllNames)
+                        .distinctBy { it.lowercase(Locale.ROOT) }
+                        .take(100)
+                )
+            }
+        }
+        val externalCount = countUntrackedExternalPluginRoots(records)
+        val report = FusionCoreCoexistenceAnalyzer.inspect(
+            incoming = incoming,
+            installed = snapshots,
+            uninspectedManagedModCount = uninspected,
+            untrackedExternalModCount = externalCount,
+            installedGameVersion = installedGameVersion
+        )
+        return CoexistenceContext(
+            issues = report.issues,
+            inspectedSnapshots = snapshots,
+            uninspectedManagedModCount = uninspected,
+            untrackedExternalModCount = externalCount
+        )
+    }
+
+    private fun countUntrackedExternalPluginRoots(
+        records: List<FusionCoreManagedInstall>
+    ): Int {
+        val root = runCatching { findPluginsDirectory(resolveStorageRoot()) }.getOrNull()
+            ?: return 0
+        val managedRoots = records.map { it.rootPath }.toSet()
+        return runCatching {
+            root.listFiles().count { child ->
+                val name = child.name.orEmpty()
+                val containsPlugin = (child.isFile && name.endsWith(".dll", ignoreCase = true)) ||
+                    (child.isDirectory && summarizePluginTree(child).containsDll)
+                containsPlugin && name !in managedRoots
+            }
+        }.getOrDefault(0)
+    }
+
     private fun readManagedInstallRecords(): List<FusionCoreManagedInstall> {
         val raw = preferences.getString(KEY_MANAGED_INSTALLS, null)
         return FusionCoreInstallRegistry.decodeOrNull(raw)
@@ -516,7 +639,8 @@ class FusionCoreIntegration(private val context: Context) {
     private fun persistManagedInstall(
         rootPath: String,
         displayName: String,
-        files: List<FusionCoreManagedFile>
+        files: List<FusionCoreManagedFile>,
+        modSnapshot: FusionCoreModSnapshot? = null
     ) {
         synchronized(MANAGED_REGISTRY_LOCK) {
             val raw = preferences.getString(KEY_MANAGED_INSTALLS, null)
@@ -527,7 +651,8 @@ class FusionCoreIntegration(private val context: Context) {
                 rootPath = rootPath,
                 displayName = displayName,
                 newFiles = files,
-                installedAt = System.currentTimeMillis()
+                installedAt = System.currentTimeMillis(),
+                modSnapshot = modSnapshot
             )
             saveManagedInstallRecords(merged)
         }

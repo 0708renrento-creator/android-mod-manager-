@@ -198,3 +198,16 @@ The installed list is a file inventory, not runtime proof that a plugin loaded s
 - No Room schema migration. Existing imports, profiles, backups, GitHub settings, and MOD ownership records are preserved.
 - Debug builds use the distinct jp.androidmodmanager.phase17 application ID so earlier phase installations remain side-by-side.
 
+
+## Phase 18 — Multiple MOD coexistence
+
+- Allows multiple separately packaged managed MODs to remain installed together in their own plugin subfolders; a second MOD is not rejected merely because another MOD is already installed.
+- Saves a bounded MOD metadata snapshot (MOD ID/name, version, target game version, loader, dependency declarations, explicit conflicts, and DLL names) alongside each manager-owned install record.
+- Checks both directions of explicit conflict declarations, duplicate MOD IDs, loader-family mismatch, known dependency-version mismatch, repeated DLL filenames, and old game-version declarations before deployment.
+- Explicit known conflicts and incompatible dependency/loader combinations block the new install. Repeated DLL names and uncertain/missing metadata are warnings; they do not automatically block coexistence.
+- Preserves old version-1 MOD ownership records and their file hashes. Old or manually installed MODs without metadata are reported as uninspected rather than silently treated as conflict-free.
+- Repeats the coexistence check inside the installer immediately before copying files. The same archive is excluded from conflict matching during a no-op reinstall.
+- No Room schema migration. The private ownership registry upgrades from format v1 to v2 while retaining existing paths and hashes.
+- Debug builds use the distinct jp.androidmodmanager.phase18 application ID to keep earlier phase installs side-by-side.
+
+This is metadata-based screening, not a guarantee that every plugin will load. Some BepInEx plugin GUIDs are compiled into assembly attributes and may not appear in ordinary JSON/XML manifests; those need runtime log or assembly-metadata inspection. Manual plugins without records cannot be fully checked.

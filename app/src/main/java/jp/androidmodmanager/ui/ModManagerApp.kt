@@ -385,7 +385,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                                     val metadata = repository.analyzeFile(file.id)
                                     val freshGameStatus = GameIntegration(context).checkInstalled()
                                     gameStatus = freshGameStatus
-                                    val report = FusionCoreDeploymentAnalyzer.assess(
+                                    val report = FusionCoreIntegration(context).analyzeManagedPackage(
                                         file,
                                         metadata,
                                         freshGameStatus.versionName.takeIf { freshGameStatus.installed }
@@ -525,6 +525,19 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                 append(preflight.targetGameVersion ?: "不明")
                 append("  /  ローダー：")
                 append(preflight.loader ?: "不明")
+                append("\n導入済みMODとの共存チェック：")
+                append(preflight.inspectedManagedModCount)
+                append("件確認")
+                if (preflight.uninspectedManagedModCount > 0) {
+                    append(" / 旧記録など未照合 ")
+                    append(preflight.uninspectedManagedModCount)
+                    append("件")
+                }
+                if (preflight.untrackedExternalModCount > 0) {
+                    append(" / 手動導入・外部MOD ")
+                    append(preflight.untrackedExternalModCount)
+                    append("件")
+                }
                 append("\n診断結果：")
                 append(
                     when (preflight.state) {
@@ -717,7 +730,7 @@ private fun HomePage(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF7DD6C1))
                         Spacer(Modifier.width(8.dp))
-                        Text("実装済み機能 · Phase 1〜17", fontWeight = FontWeight.Bold)
+                        Text("実装済み機能 · Phase 1〜18", fontWeight = FontWeight.Bold)
                     }
                     FeatureLine("ファイル選択・複数取り込み・書き出し")
                     FeatureLine("SHA-256による重複チェック")
@@ -731,7 +744,8 @@ private fun HomePage(
                     FeatureLine("端末内の不足依存・連鎖依存を検出")
                     FeatureLine("GitHubのRelease確認・SHA-256検証")
                     FeatureLine("条件付きのRelease ZIP自動保存")
-                    FeatureLine("プロファイル内の競合・重複検出")
+                    FeatureLine("プロファイル内・導入済みMOD間の競合・重複検出")
+                    FeatureLine("複数MODの同時導入・共存チェック")
                     FeatureLine("Roomデータベースの段階的な移行（既存データ保持）")
                 }
             }
@@ -1482,7 +1496,7 @@ private fun SettingsPage(fileCount: Int) {
         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Among Us MOD Manager")
-                Text("Version 0.16.0 · Phase 16", color = muted)
+                Text("Version 0.18.0 · Phase 18", color = muted)
                 Text("保存ファイル：" + fileCount + "件", color = muted)
                 HorizontalDivider(color = Color(0xFF2B3852))
                 Text("保存先：このアプリ専用の内部ストレージ", color = muted, style = MaterialTheme.typography.bodySmall)
