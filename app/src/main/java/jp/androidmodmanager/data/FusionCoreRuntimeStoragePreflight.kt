@@ -131,11 +131,12 @@ internal object FusionCoreRuntimeStoragePreflight {
         val fusionRoot = File(externalRoot, "FusionCore")
         val appRuntimeRoot = appContext.getDir("fusion_runtime", Context.MODE_PRIVATE)
 
+        val externalMounted = Environment.MEDIA_MOUNTED == Environment.getExternalStorageState()
         val inventory = runCatching { inspectAssets(apkPaths) }.getOrNull()
             ?: return FusionCoreRuntimeStorageAnalyzer.analyze(
                 FusionCoreRuntimeStorageEvidence(
-                    externalMounted = Environment.MEDIA_MOUNTED == Environment.getExternalStorageState(),
-                    externalWritable = probeWritable(fusionRoot),
+                    externalMounted = externalMounted,
+                    externalWritable = externalMounted && probeWritable(fusionRoot),
                     appStorageWritable = probeWritable(appRuntimeRoot),
                     assetBytesToCopy = null,
                     externalAvailableBytes = availableBytes(externalRoot),
@@ -156,8 +157,8 @@ internal object FusionCoreRuntimeStoragePreflight {
 
         return FusionCoreRuntimeStorageAnalyzer.analyze(
             FusionCoreRuntimeStorageEvidence(
-                externalMounted = Environment.MEDIA_MOUNTED == Environment.getExternalStorageState(),
-                externalWritable = probeWritable(fusionRoot),
+                externalMounted = externalMounted,
+                externalWritable = externalMounted && probeWritable(fusionRoot),
                 appStorageWritable = probeWritable(appRuntimeRoot),
                 assetBytesToCopy = if (cacheMatches) 0L else inventory.totalBytes,
                 externalAvailableBytes = availableBytes(externalRoot),
