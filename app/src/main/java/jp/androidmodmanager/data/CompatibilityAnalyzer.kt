@@ -59,9 +59,18 @@ object CompatibilityAnalyzer {
             .filter { it.fileType.uppercase(Locale.ROOT) in DEPENDENCY_TYPES }
             .mapNotNull { file -> metadataById[file.id]?.let { ModuleRecord(file, it) } }
             .filterNot { record ->
-                record.file.fileType.equals("DLL", true) ||
-                    record.metadata.detectedFormat.contains("windows pe", ignoreCase = true) ||
-                    record.metadata.detectedComponents.contains(".dll", ignoreCase = true)
+                val isVerifiedAumod =
+                    record.file.fileType.equals("AUMOD", ignoreCase = true) &&
+                        record.metadata.detectedFormat.equals("AUMOD Android MOD package", ignoreCase = true) &&
+                        record.metadata.loader.equals("BepInEx Fusion", ignoreCase = true) &&
+                        record.metadata.detectedComponents.lineSequence().any {
+                            it.trim().equals("AUMOD format: v1 verified", ignoreCase = true)
+                        }
+                !isVerifiedAumod && (
+                    record.file.fileType.equals("DLL", true) ||
+                        record.metadata.detectedFormat.contains("windows pe", ignoreCase = true) ||
+                        record.metadata.detectedComponents.contains(".dll", ignoreCase = true)
+                    )
             }
         val libraryByIdentity = libraryModules
             .flatMap { record -> record.metadata.identityAliases().map { identity -> identity to record } }
