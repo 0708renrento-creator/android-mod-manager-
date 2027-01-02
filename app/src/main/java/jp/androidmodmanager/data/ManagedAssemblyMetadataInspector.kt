@@ -56,6 +56,14 @@ data class AssemblyTypeDefinitionEvidence(
     val isPublic: Boolean = false
 )
 
+data class BepInPluginAttributeEvidence(
+    val typeFullName: String,
+    val guid: String?,
+    val name: String?,
+    val version: String?,
+    val argumentsDecoded: Boolean
+)
+
 data class ManagedAssemblyMetadataEvidence(
     val targetFrameworkMonikers: List<String>,
     val referencedAssemblyNames: List<String>,
@@ -69,7 +77,8 @@ data class ManagedAssemblyMetadataEvidence(
     val typeDefinitions: List<AssemblyTypeDefinitionEvidence> = emptyList(),
     val apiSurfaceComplete: Boolean = false,
     val pinvokeMethodCount: Int? = null,
-    val bepInPluginAttributedTypeNames: List<String> = emptyList()
+    val bepInPluginAttributedTypeNames: List<String> = emptyList(),
+    val bepInPluginAttributes: List<BepInPluginAttributeEvidence> = emptyList()
 )
 
 /**
@@ -284,12 +293,12 @@ object ManagedAssemblyMetadataInspector {
         val bepInPluginConstructorRows = findAttributeConstructorRows(
             bytes, strings, tableLayout, bepInPluginTypeReferenceRows
         )
-        val bepInPluginAttributedTypeRows = readCustomAttributeTypeDefRows(
-            bytes, tableLayout, bepInPluginConstructorRows
+        val bepInPluginAttributes = readBepInPluginAttributes(
+            bytes, blobs, tableLayout, bepInPluginConstructorRows, rawTypeDefinitions
         )
-        val bepInPluginAttributedTypeNames = bepInPluginAttributedTypeRows.mapNotNull { row ->
-            rawTypeDefinitions.getOrNull(row - 1)?.fullName?.takeIf(String::isNotBlank)
-        }.distinct()
+        val bepInPluginAttributedTypeNames = bepInPluginAttributes
+            .map { it.typeFullName }
+            .distinct()
         val memberReferences = readMemberReferences(
             bytes, strings, blobs, tableLayout, rawTypeReferences, rawTypeDefinitions, assemblyInfo.first
         )
@@ -334,7 +343,8 @@ object ManagedAssemblyMetadataInspector {
             typeDefinitions = typeDefinitions.take(MAX_TYPE_DEFINITIONS),
             apiSurfaceComplete = apiSurfaceComplete,
             pinvokeMethodCount = pinvokeMethodCount,
-            bepInPluginAttributedTypeNames = bepInPluginAttributedTypeNames
+            bepInPluginAttributedTypeNames = bepInPluginAttributedTypeNames,
+            bepInPluginAttributes = bepInPluginAttributes
         )
     }
 
@@ -574,20 +584,23 @@ object ManagedAssemblyMetadataInspector {
         }
     }
 
-    private fun readCustomAttributeTypeDefRows(
+    private fun readBepInPluginAttributes(
         bytes: ByteArray,
+        blobs: StreamInfo,
         layout: TableLayout,
-        constructorMemberReferenceRows: Set<Int>
-    ): Set<Int> {
-        if (constructorMemberReferenceRows.isEmpty()) return emptySet()
+        constructorMemberReferenceRows: Set<Int>,
+        typeDefinitions: List<AssemblyTypeDefinitionEvidence>
+    ): List<BepInPluginAttributeEvidence> {
+        if (constructorMemberReferenceRows.isEmpty()) return emptyList()
         val table = 12 // CustomAttribute
         val start = layout.rowStarts[table]
         val count = layout.rowCounts[table]
-        if (start < 0 || count == 0) return emptySet()
-        val parentWidth = codedIndexSize("HasCustomAttribute", layout.rowCounts) ?: return emptySet()
-        val constructorWidth = codedIndexSize("CustomAttributeType", layout.rowCounts) ?: return emptySet()
+        if (start < 0 || count == 0) return emptyList()
+        val parentWidth = codedIndexSize("HasCustomAttribute", layout.rowCounts) ?: return emptyList()
+        val constructorWidth = codedIndexSize("CustomAttributeType", layout.rowCounts) ?: return emptyList()
+        val blobWidth = heapIndexSize(layout.heapSizes, 2)
         val rowSize = layout.rowSizes[table]
-        return buildSet {
+        return buildList {
             repeat(minOf(count, MAX_CUSTOM_ATTRIBUTE_ROWS)) { index ->
                 val row = start + index * rowSize
                 val parent = readIndex(bytes, row, parentWidth) ?: return@repeat
@@ -596,11 +609,70 @@ object ManagedAssemblyMetadataInspector {
                 val parentRow = parent ushr 5
                 val constructorIsMemberReference = (constructor and 0x7) == 3
                 val constructorRow = constructor ushr 3
-                if (parentIsTypeDefinition && parentRow > 0 &&
-                    constructorIsMemberReference && constructorRow in constructorMemberReferenceRows
-                ) add(parentRow)
+                if (!parentIsTypeDefinition || parentRow <= 0 ||
+                    !constructorIsMemberReference || constructorRow !in constructorMemberReferenceRows
+                ) return@repeat
+
+                val typeName = typeDefinitions.getOrNull(parentRow - 1)?.fullName
+                    ?.takeIf(String::isNotBlank) ?: return@repeat
+                val valueIndex = readIndex(
+                    bytes,
+                    row + parentWidth + constructorWidth,
+                    blobWidth
+                ) ?: return@repeat
+                val attributeBlob = readHeapBlob(bytes, blobs, valueIndex)
+                val args = attributeBlob?.let(::decodeBepInPluginAttributeArguments)
+                add(
+                    BepInPluginAttributeEvidence(
+                        typeFullName = typeName,
+                        guid = args?.getOrNull(0),
+                        name = args?.getOrNull(1),
+                        version = args?.getOrNull(2),
+                        argumentsDecoded = args != null
+                    )
+                )
             }
         }
+    }
+
+    /**
+     * BepInPlugin's constructor is (string GUID, string Name, string Version).
+     * CustomAttribute blobs use a 0x0001 prolog, three SerString arguments and a
+     * 16-bit named-argument count. Unsupported or truncated encodings stay Unknown.
+     */
+    private fun decodeBepInPluginAttributeArguments(blob: ByteArray): List<String?>? {
+        if (blob.size < 2 || u16(blob, 0) != 1) return null
+        var cursor = 2
+
+        fun readSerString(): Pair<Boolean, String?> {
+            if (cursor >= blob.size) return false to null
+            if ((blob[cursor].toInt() and 0xff) == 0xff) {
+                cursor++
+                return true to null
+            }
+            val decoded = readCompressedUInt(blob, cursor) ?: return false to null
+            val length = decoded.first
+            cursor = decoded.second
+            if (length !in 0..MAX_PLUGIN_ATTRIBUTE_STRING_BYTES ||
+                cursor.toLong() + length > blob.size.toLong()
+            ) return false to null
+            val value = String(blob, cursor, length, StandardCharsets.UTF_8)
+            cursor += length
+            return true to value
+        }
+
+        val guid = readSerString()
+        if (!guid.first) return null
+        val name = readSerString()
+        if (!name.first) return null
+        val version = readSerString()
+        if (!version.first) return null
+        val namedArguments = u16(blob, cursor) ?: return null
+        cursor += 2
+        // BepInPlugin currently defines no writable public named properties.
+        // Unknown named values are not interpreted as a verified manifest.
+        if (namedArguments != 0 || cursor != blob.size) return null
+        return listOf(guid.second, name.second, version.second)
     }
 
     private data class RawTypeReference(
@@ -1300,6 +1372,7 @@ object ManagedAssemblyMetadataInspector {
     private const val ASSEMBLY_REF_PUBLIC_KEY_FLAG = 0x0001L
     private const val PUBLIC_KEY_TOKEN_BYTES = 8
     private const val MAX_NAME_LENGTH = 256
+    private const val MAX_PLUGIN_ATTRIBUTE_STRING_BYTES = 512
     private const val MAX_SIGNATURE_DEPTH = 12
     private const val MAX_SIGNATURE_PARAMETERS = 256
     private const val MAX_GENERIC_ARGUMENTS = 64
