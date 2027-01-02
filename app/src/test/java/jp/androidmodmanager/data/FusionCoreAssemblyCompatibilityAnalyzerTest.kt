@@ -112,6 +112,73 @@ class FusionCoreAssemblyCompatibilityAnalyzerTest {
         assertEquals(0, report.pluginAssembliesParsed)
     }
 
+    @Test
+    fun missingReferencedTypeIsReportedWhenTargetAssemblyWasInspected() {
+        val runtime = listOf(identity(
+            "BepInEx.Unity.IL2CPP",
+            "6.0.0.0",
+            "core/BepInEx.Unity.IL2CPP.dll",
+            types = listOf(type("BepInEx.ExistingType", methods = listOf("Initialize")))
+        ))
+        val plugins = listOf(plugin(
+            "plugins/SNR/SuperNewRoles.dll",
+            refs = emptyList(),
+            typeRefs = listOf(typeRef("BepInEx.MissingType", "BepInEx.Unity.IL2CPP"))
+        ))
+
+        val report = analyze(runtime, plugins)
+
+        assertEquals(1, report.apiFindings.size)
+        assertEquals(
+            FusionCoreApiFindingType.TYPE_NOT_FOUND_IN_SCANNED_ASSEMBLY,
+            report.apiFindings.single().type
+        )
+    }
+
+    @Test
+    fun missingMethodIsReportedOnKnownDeclaringType() {
+        val runtime = listOf(identity(
+            "BepInEx.Unity.IL2CPP",
+            "6.0.0.0",
+            "core/BepInEx.Unity.IL2CPP.dll",
+            types = listOf(type("BepInEx.Logger", methods = listOf("LogInfo")))
+        ))
+        val plugins = listOf(plugin(
+            "plugins/SNR/SuperNewRoles.dll",
+            refs = emptyList(),
+            members = listOf(member("BepInEx.Logger", "BepInEx.Unity.IL2CPP", "LogFatal"))
+        ))
+
+        val report = analyze(runtime, plugins)
+
+        assertEquals(1, report.apiFindings.size)
+        assertEquals(
+            FusionCoreApiFindingType.METHOD_NOT_FOUND_ON_DECLARING_TYPE,
+            report.apiFindings.single().type
+        )
+        assertTrue(report.apiFindings.single().note.contains("継承メンバー"))
+    }
+
+    @Test
+    fun methodAndTypePresentDoesNotProduceApiFinding() {
+        val runtime = listOf(identity(
+            "BepInEx.Unity.IL2CPP",
+            "6.0.0.0",
+            "core/BepInEx.Unity.IL2CPP.dll",
+            types = listOf(type("BepInEx.Logger", methods = listOf("LogInfo")))
+        ))
+        val plugins = listOf(plugin(
+            "plugins/SNR/SuperNewRoles.dll",
+            refs = emptyList(),
+            typeRefs = listOf(typeRef("BepInEx.Logger", "BepInEx.Unity.IL2CPP")),
+            members = listOf(member("BepInEx.Logger", "BepInEx.Unity.IL2CPP", "LogInfo"))
+        ))
+
+        val report = analyze(runtime, plugins)
+
+        assertTrue(report.apiFindings.isEmpty())
+    }
+
     private fun analyze(
         runtime: List<FusionCoreAssemblyIdentity>,
         plugins: List<FusionCorePluginAssembly>
@@ -126,21 +193,46 @@ class FusionCoreAssemblyCompatibilityAnalyzerTest {
         scannedAt = 1L
     )
 
-    private fun identity(name: String, version: String, path: String) =
-        FusionCoreAssemblyIdentity(name, version, path, isPlugin = false)
+    private fun identity(
+        name: String,
+        version: String,
+        path: String,
+        types: List<AssemblyTypeDefinitionEvidence> = emptyList()
+    ) = FusionCoreAssemblyIdentity(
+        name, version, path, isPlugin = false, typeDefinitions = types
+    )
+
+    private fun type(name: String, methods: List<String> = emptyList(), fields: List<String> = emptyList()) =
+        AssemblyTypeDefinitionEvidence(name, methods, fields)
+
+    private fun typeRef(name: String, assembly: String) =
+        AssemblyTypeReferenceEvidence(name, assembly)
+
+    private fun member(
+        type: String,
+        assembly: String,
+        name: String,
+        kind: AssemblyMemberKind = AssemblyMemberKind.METHOD
+    ) = AssemblyMemberReferenceEvidence(type, assembly, name, kind)
 
     private fun plugin(
         path: String,
         name: String = path.substringAfterLast('/').substringBeforeLast('.'),
         version: String = "1.0.0.0",
-        refs: List<AssemblyReferenceEvidence>
+        refs: List<AssemblyReferenceEvidence>,
+        typeRefs: List<AssemblyTypeReferenceEvidence> = emptyList(),
+        members: List<AssemblyMemberReferenceEvidence> = emptyList(),
+        types: List<AssemblyTypeDefinitionEvidence> = emptyList()
     ) = FusionCorePluginAssembly(
         fileName = path.substringAfterLast('/'),
         relativePath = path,
         assemblyName = name,
         assemblyVersion = version,
         references = refs,
-        metadataParsed = true
+        metadataParsed = true,
+        typeReferences = typeRefs,
+        memberReferences = members,
+        typeDefinitions = types
     )
 
     private fun reference(name: String, version: String) =
