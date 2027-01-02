@@ -14,6 +14,8 @@ internal enum class AumodEntrypointStatus {
     BEPINPLUGIN_ATTRIBUTE_MISSING,
     NO_CONCRETE_PLUGIN_CLASS,
     PLUGIN_CONSTRUCTOR_NOT_FOUND,
+    BEPINPLUGIN_METADATA_INVALID,
+    BEPINPLUGIN_METADATA_UNKNOWN,
     NOT_BEPINEX_IL2CPP_PLUGIN,
     BASE_TYPE_CHAIN_UNKNOWN
 }
@@ -45,6 +47,12 @@ internal object AumodBepInExEntrypointAnalyzer {
     private const val MAX_ASSEMBLIES = 16
 
     private enum class InheritanceResult { YES, NO, UNKNOWN }
+    private enum class PluginMetadataResult { VALID, INVALID, UNKNOWN }
+
+    private val pluginGuidPattern = Regex("[A-Za-z0-9._-]{1,512}")
+    private val pluginVersionPattern = Regex(
+        "^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:\\.(?:0|[1-9]\\d*))?(?:\\.(?:0|[1-9]\\d*))?(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    )
 
     fun inspectArchive(
         archiveFile: File,
@@ -182,7 +190,26 @@ internal object AumodBepInExEntrypointAnalyzer {
                 "BepInPlugin属性はありますが、abstract/interfaceではない具体的なプラグインクラスがありません。"
             )
         }
-        val instantiableCandidates = candidates.filter(::hasPublicParameterlessConstructor)
+        val validMetadataCandidates = candidates.filter { candidate ->
+            pluginMetadataResult(entryMetadata, candidate) == PluginMetadataResult.VALID
+        }
+        val unknownMetadata = candidates.any {
+            pluginMetadataResult(entryMetadata, it) == PluginMetadataResult.UNKNOWN
+        }
+        if (validMetadataCandidates.isEmpty()) {
+            return if (unknownMetadata) {
+                report(
+                    AumodEntrypointStatus.BEPINPLUGIN_METADATA_UNKNOWN,
+                    "BepInPlugin属性のGUID・Name・Versionを安全に読み取れませんでした。"
+                )
+            } else {
+                report(
+                    AumodEntrypointStatus.BEPINPLUGIN_METADATA_INVALID,
+                    "BepInPlugin属性のGUIDまたはVersionがBepInEx Chainloaderの条件を満たしていません。"
+                )
+            }
+        }
+        val instantiableCandidates = validMetadataCandidates.filter(::hasPublicParameterlessConstructor)
         if (instantiableCandidates.isEmpty()) {
             return report(
                 AumodEntrypointStatus.PLUGIN_CONSTRUCTOR_NOT_FOUND,
@@ -241,7 +268,26 @@ internal object AumodBepInExEntrypointAnalyzer {
                 "abstract/interfaceではない具体的なBepInPluginクラスがありません。"
             )
         }
-        val instantiableCandidates = candidates.filter(::hasPublicParameterlessConstructor)
+        val validMetadataCandidates = candidates.filter { candidate ->
+            pluginMetadataResult(entry, candidate) == PluginMetadataResult.VALID
+        }
+        val unknownMetadata = candidates.any {
+            pluginMetadataResult(entry, it) == PluginMetadataResult.UNKNOWN
+        }
+        if (validMetadataCandidates.isEmpty()) {
+            return if (unknownMetadata) {
+                report(
+                    AumodEntrypointStatus.BEPINPLUGIN_METADATA_UNKNOWN,
+                    "BepInPlugin属性のGUID・Name・Versionを確認できません。"
+                )
+            } else {
+                report(
+                    AumodEntrypointStatus.BEPINPLUGIN_METADATA_INVALID,
+                    "BepInPlugin属性のGUIDまたはVersionがChainloaderの条件を満たしていません。"
+                )
+            }
+        }
+        val instantiableCandidates = validMetadataCandidates.filter(::hasPublicParameterlessConstructor)
         if (instantiableCandidates.isEmpty()) {
             return report(
                 AumodEntrypointStatus.PLUGIN_CONSTRUCTOR_NOT_FOUND,
@@ -273,6 +319,23 @@ internal object AumodBepInExEntrypointAnalyzer {
                 "クラスの継承経路がBepInEx.Unity.IL2CPP.BasePluginに到達しません。"
             )
         }
+    }
+
+    private fun pluginMetadataResult(
+        assembly: ManagedAssemblyMetadataEvidence,
+        type: AssemblyTypeDefinitionEvidence
+    ): PluginMetadataResult {
+        val attributes = assembly.bepInPluginAttributes.filter { it.typeFullName == type.fullName }
+        if (attributes.size != 1) return PluginMetadataResult.UNKNOWN
+        val attribute = attributes.single()
+        if (!attribute.argumentsDecoded) return PluginMetadataResult.UNKNOWN
+        val guid = attribute.guid
+        val name = attribute.name
+        val version = attribute.version
+        if (guid.isNullOrEmpty() || !pluginGuidPattern.matches(guid) ||
+            name == null || version.isNullOrEmpty() || !pluginVersionPattern.matches(version)
+        ) return PluginMetadataResult.INVALID
+        return PluginMetadataResult.VALID
     }
 
     /**
