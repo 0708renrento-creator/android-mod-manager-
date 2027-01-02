@@ -480,6 +480,9 @@ class FusionCoreIntegration(private val context: Context) {
             "MODパッケージのSHA-256情報が正しくありません"
         }
         if (isAumod) {
+            require(hashFile(source) == expectedHash) {
+                "解析後にAUMODが変更された可能性があります。もう一度解析してください"
+            }
             val hasMatchingVerifiedArchive = metadata.detectedFormat == "AUMOD Android MOD package" &&
                 metadata.detectedComponents.lineSequence().any {
                     it.trim().equals("AUMOD archive SHA-256: $expectedHash", ignoreCase = true)
@@ -559,10 +562,6 @@ class FusionCoreIntegration(private val context: Context) {
         require(!preflight.blocksInstallation) {
             "導入前診断で停止しました：\n" + preflight.blockingSummary()
         }
-        require(hashFile(source) == expectedArchiveHash) {
-            "導入前診断中に元のZIPが変更されました。もう一度取り込んでください"
-        }
-
         val workspace = File(context.cacheDir, "fusioncore-package-" + UUID.randomUUID())
         val prepared = FusionCorePackageArchive.prepare(source, workspace)
         try {
