@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 31
+# Among Us MOD Manager (Android) — Phase 32
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -106,7 +106,7 @@ APK output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions runs JVM
 
 This app can now build and start a pinned FusionCore-derived ARM64 runtime inside its own isolated `:fusion_runtime` process. When a user explicitly installs a managed plugin into the FusionCore/BepInEx plugins directory and starts the game through the embedded runtime, that plugin DLL may execute as game code. Only install code from sources you trust. A Windows-native DLL is not an Android plugin, and a managed .NET DLL may still be incompatible with the exact Android Among Us build, IL2CPP bindings, BepInEx Fusion version, or game version. The app does not convert arbitrary PC DLLs, modify the Among Us APK, bypass anti-cheat, or gain access to another app's private data.
 
-The embedded runtime build is a new launch path, not proof that every plugin works. AUMOD v1 is still a validated package format at this milestone; automatic AUMOD deployment and runtime handshake are not yet implemented. 7z/RAR extraction and automatic transfer of arbitrary files into Starlight are not implemented. Starlight's public catalogue path and the external FusionCore launcher remain separate options. A Compatible result is only a static diagnostic, not a guarantee of gameplay compatibility. CI success confirms compilation and unit tests; physical-device bootstrap, IL2CPP initialization, CoreCLR startup, BepInEx Chainloader completion, plugin load, and in-game behavior still require testing.
+The embedded runtime build is a new launch path, not proof that every plugin works. AUMOD v1 packages can now be validated and deployed into the embedded FusionCore/BepInEx plugins directory, but the manager-to-loader AUMOD runtime contract handshake is not implemented. Phase 32 correlates a manager-initiated Bootstrap Activity request with the BepInEx log modification time and Chainloader completion marker; this is log evidence, not a protocol-level handshake or proof of gameplay. 7z/RAR extraction and automatic transfer of arbitrary files into Starlight are not implemented. Starlight's public catalogue path and the external FusionCore launcher remain separate options. A Compatible result is only a static diagnostic, not a guarantee of gameplay compatibility. CI success confirms compilation and unit tests; physical-device bootstrap, IL2CPP initialization, CoreCLR startup, BepInEx Chainloader completion, plugin load, and in-game behavior still require testing.
 
 ## Backup limits
 
@@ -387,3 +387,17 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 - Debug build uses `jp.androidmodmanager.phase31`; Phase 30 and earlier apps remain side by side. App-private settings and imported-file databases are not automatically migrated.
 
 **Phase 31 limitation:** AUMOD is now deployable into the embedded BepInEx plugins directory, but there is no independent AUMOD runtime handshake yet. Static checks do not verify the entry assembly's BepInEx plugin type, Chainloader discovery, IL2CPP API compatibility, or gameplay behavior. Only a physical Android device launch and loader/game logs can establish those results. Do not treat a successful copy as a successful MOD load.
+
+
+### Phase 32 — embedded launch evidence and legacy install adoption
+
+- Records each embedded-runtime launch request, the result of the manager's preflight checks, and the time Android accepted the internal Bootstrap Activity start request.
+- Correlates that request with the selected BepInEx LogOutput.log modification time. A log older than the current request is explicitly treated as stale, and SAF providers without a usable timestamp remain Unknown.
+- Separates launch-request failure, activity-start acceptance, post-request log update, and Chainloader startup complete. The UI no longer treats startActivity() returning as proof that the loader or game started.
+- Preserves the old sanitized display-name plus 8-character SHA-256 prefix package root when a prior managed install is found. The existing root is reused only when its ownership record exactly matches the staged package paths, sizes, hashes, and every recorded on-disk file hash.
+- Stops safely if an old folder is untracked, its registry entry is orphaned, the legacy and full-hash folders both exist, or any content differs. It never auto-merges, overwrites, or deletes unknown files. New installs continue to use mod-<full SHA-256>.
+- Refreshes the existing legacy ownership record's MOD metadata without claiming extra user-added files. No Room schema migration and no change to old app-private data.
+- Adds unit coverage for legacy naming and all runtime evidence states.
+- Debug build uses jp.androidmodmanager.phase32 and 0.32.0-phase32; earlier phase installations remain side by side.
+
+**Phase 32 boundary:** a successful Activity start request is not runtime startup. A post-request log timestamp plus the Chainloader completion line is stronger loader evidence, but does not prove that an AUMOD entry assembly was accepted or that its features work in-game. Physical-device tests are still required for Bootstrap, IL2CPP, CoreCLR, BepInEx, AUMOD loading, and gameplay.
