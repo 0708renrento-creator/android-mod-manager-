@@ -33,7 +33,10 @@ data class AssemblyMethodDefinitionEvidence(
     val normalizedSignature: String?,
     val externallyVisible: Boolean,
     val isPublic: Boolean = false,
-    val isStatic: Boolean = false
+    val isStatic: Boolean = false,
+    val isAbstract: Boolean = false,
+    val isVirtual: Boolean = false,
+    val isNewSlot: Boolean = false
 )
 
 data class AssemblyFieldDefinitionEvidence(
@@ -876,7 +879,10 @@ object ManagedAssemblyMetadataInspector {
                 ),
                 externallyVisible = (flags and 0x7) in setOf(4, 5, 6),
                 isPublic = (flags and 0x7) == 6,
-                isStatic = (flags and 0x10) != 0
+                isStatic = (flags and 0x10) != 0,
+                isAbstract = (flags and 0x0400) != 0,
+                isVirtual = (flags and 0x0040) != 0,
+                isNewSlot = (flags and 0x0100) != 0
             )
         }
 
