@@ -1412,6 +1412,10 @@ private fun FusionCoreAssemblyCompatibilityCard(
                                 jp.androidmodmanager.data.FusionCoreApiFindingType.TYPE_NOT_FOUND_IN_SCANNED_ASSEMBLY -> "参照型が見つからない候補"
                                 jp.androidmodmanager.data.FusionCoreApiFindingType.METHOD_NOT_FOUND_ON_DECLARING_TYPE -> "参照メソッドが見つからない候補"
                                 jp.androidmodmanager.data.FusionCoreApiFindingType.FIELD_NOT_FOUND_ON_DECLARING_TYPE -> "参照フィールドが見つからない候補"
+                                jp.androidmodmanager.data.FusionCoreApiFindingType.METHOD_SIGNATURE_MISMATCH -> "メソッド署名が一致しない候補"
+                                jp.androidmodmanager.data.FusionCoreApiFindingType.FIELD_SIGNATURE_MISMATCH -> "フィールド型が一致しない候補"
+                                jp.androidmodmanager.data.FusionCoreApiFindingType.METHOD_NOT_ACCESSIBLE -> "メソッドのアクセス権が不足する候補"
+                                jp.androidmodmanager.data.FusionCoreApiFindingType.FIELD_NOT_ACCESSIBLE -> "フィールドのアクセス権が不足する候補"
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
@@ -1427,6 +1431,13 @@ private fun FusionCoreAssemblyCompatibilityCard(
                                     style = MaterialTheme.typography.labelSmall
                                 )
                                 Text(finding.note, color = muted, style = MaterialTheme.typography.labelSmall)
+                                finding.requestedSignature?.let { signature ->
+                                    Text(
+                                        "参照シグネチャ：" + signature.take(220),
+                                        color = muted,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
                             }
                         }
                         if (report.apiFindings.size > 20) {
@@ -1449,7 +1460,7 @@ private fun FusionCoreAssemblyCompatibilityCard(
                 }
             }
             Text(
-                "DLLは実行せずメタデータだけを読み取ります。メンバー名ベースの一次照合であり、継承・インターフェース・拡張メソッド・オーバーロードのシグネチャは未解決です。不一致候補は実行失敗の確定ではありません。",
+                "DLLは実行せずメタデータだけを読み取ります。対応するCLR署名形式はオーバーロード・引数・戻り値・ジェネリック数・可視性まで比較しますが、未対応署名や継承・インターフェース・型転送・ロード順は判定不能として残します。不一致候補は実行失敗の確定ではありません。",
                 color = Color(0xFFFFD58A),
                 style = MaterialTheme.typography.labelSmall
             )
