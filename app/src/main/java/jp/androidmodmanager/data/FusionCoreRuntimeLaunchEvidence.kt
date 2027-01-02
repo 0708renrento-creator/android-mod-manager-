@@ -123,6 +123,17 @@ internal object FusionCoreRuntimeLaunchEvidenceAnalyzer {
             )
         }
 
+        val nativeRoutingFailure = first("FUSION_NATIVE_ROUTING_FAILED")
+        if (nativeRoutingFailure != null) {
+            return result(
+                FusionCoreRuntimeEvidenceState.FUSION_NATIVE_ROUTING_FAILED,
+                "FusionCoreのNative Library routingを設定できませんでした（${nativeRoutingFailure.detail}）。symlink・native-overrides・Androidのhidden API制限を確認してください。",
+                request.sessionId,
+                sessionEvents.size
+            )
+        }
+        val nativeRoutingReady = first("FUSION_NATIVE_ROUTING_READY") != null
+
         val bootstrapError = last("BOOTSTRAP_PHASE_ERROR")
         if (bootstrapError != null) {
             val lastPhase = sessionEvents.lastOrNull {
@@ -155,17 +166,6 @@ internal object FusionCoreRuntimeLaunchEvidenceAnalyzer {
                 sessionEvents.size
             )
         }
-        val nativeRoutingFailure = first("FUSION_NATIVE_ROUTING_FAILED")
-        if (nativeRoutingFailure != null) {
-            return result(
-                FusionCoreRuntimeEvidenceState.FUSION_NATIVE_ROUTING_FAILED,
-                "FusionCoreのNative Library routingを設定できませんでした（${nativeRoutingFailure.detail}）。symlink・native-overrides・Androidのhidden API制限を確認してください。",
-                request.sessionId,
-                sessionEvents.size
-            )
-        }
-        val nativeRoutingReady = first("FUSION_NATIVE_ROUTING_READY") != null
-
         val appFailure = first("GAME_APPLICATION_INITIALIZATION_FAILED")
         if (appFailure != null) {
             return result(
