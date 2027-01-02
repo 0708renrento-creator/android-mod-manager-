@@ -247,4 +247,3 @@ internal object FusionCoreRuntimeProcessIdentity {
     fun isRunning(packageName: String, runningProcessNames: Collection<String>): Boolean =
         processName(packageName) in runningProcessNames
 }
-}
