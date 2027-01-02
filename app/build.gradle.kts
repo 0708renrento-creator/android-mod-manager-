@@ -13,8 +13,8 @@ android {
         applicationId = "jp.androidmodmanager"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "0.36.0-phase36"
+        versionCode = 38
+        versionName = "0.37.0-phase37"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -41,7 +41,7 @@ android {
     // uninstalling the old app when CI debug signing keys differ.
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".phase36"
+            applicationIdSuffix = ".phase37"
             versionNameSuffix = "-side-by-side"
         }
     }
