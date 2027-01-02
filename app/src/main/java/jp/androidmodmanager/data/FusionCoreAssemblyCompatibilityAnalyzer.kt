@@ -38,6 +38,7 @@ enum class FusionCoreApiFindingType {
     FIELD_NOT_FOUND_ON_DECLARING_TYPE,
     METHOD_SIGNATURE_MISMATCH,
     FIELD_SIGNATURE_MISMATCH,
+    MEMBER_SIGNATURE_UNKNOWN,
     METHOD_NOT_ACCESSIBLE,
     FIELD_NOT_ACCESSIBLE
 }
@@ -261,14 +262,43 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
                         },
                         note = "参照先の型は見つかりましたが、同じ型に同名メンバーが定義されていません。継承メンバー・インターフェース実装・拡張メソッドは完全には解決しないため、実行不能の確定ではなくAPI不一致候補です。"
                     )
-                } else if (member.normalizedSignature != null && matchingTypes.all { it.apiSurfaceComplete }) {
+                } else {
+                    fun addUnknownSignature(note: String) {
+                        apiFindings += FusionCoreApiFinding(
+                            pluginFile = plugin.relativePath,
+                            assemblyName = targetAssembly,
+                            declaringType = member.declaringType,
+                            memberName = member.memberName,
+                            type = FusionCoreApiFindingType.MEMBER_SIGNATURE_UNKNOWN,
+                            note = note,
+                            requestedSignature = member.normalizedSignature
+                        )
+                    }
+
+                    if (member.normalizedSignature == null) {
+                        addUnknownSignature(
+                            "MODが参照するCLRメンバー署名をこの解析器ではデコードできませんでした。名前が一致していても、オーバーロード・引数型・戻り値型の互換性は未判定です。"
+                        )
+                        return@memberLoop
+                    }
+                    if (!matchingTypes.all { it.apiSurfaceComplete }) {
+                        addUnknownSignature(
+                            "参照先のAPI定義一覧が不完全なため、メンバー署名を完全照合できませんでした。"
+                        )
+                        return@memberLoop
+                    }
+
                     when (member.kind) {
                         AssemblyMemberKind.METHOD -> {
                             val candidates = methodCandidates.map { it.second }
                             val signaturesComplete = candidates.isNotEmpty() && candidates.all {
                                 it.normalizedSignature != null
                             }
-                            if (signaturesComplete) {
+                            if (!signaturesComplete) {
+                                addUnknownSignature(
+                                    "参照先メソッドの少なくとも1つのオーバーロード署名をデコードできず、互換性を確定できませんでした。"
+                                )
+                            } else {
                                 val exactVisible = candidates.any {
                                     it.normalizedSignature == member.normalizedSignature && it.externallyVisible
                                 }
@@ -303,7 +333,11 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
                             val signaturesComplete = candidates.isNotEmpty() && candidates.all {
                                 it.normalizedSignature != null
                             }
-                            if (signaturesComplete) {
+                            if (!signaturesComplete) {
+                                addUnknownSignature(
+                                    "参照先フィールドの署名を完全にデコードできず、フィールド型の互換性は未判定です。"
+                                )
+                            } else {
                                 val exactVisible = candidates.any {
                                     it.normalizedSignature == member.normalizedSignature && it.externallyVisible
                                 }
