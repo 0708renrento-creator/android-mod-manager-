@@ -153,18 +153,32 @@ class FusionCoreRuntimeHost(context: Context) {
                     )
                 }
             }
+        } catch (error: Exception) {
+            RuntimeEvidence.recordCurrent(
+                "RUNTIME_LAUNCH_UNEXPECTED_ERROR",
+                error.javaClass.simpleName
+            )
+            FusionCoreRuntimeLaunchResult.LAUNCH_FAILED
         } finally {
             launchInProgress.set(false)
         }
     }
 
     private fun isRuntimeProcessRunning(): Boolean {
-        val manager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            ?: return false
-        val processNames = manager.runningAppProcesses
-            ?.mapNotNull { it.processName }
-            .orEmpty()
-        return FusionCoreRuntimeProcessIdentity.isRunning(appContext.packageName, processNames)
+        return try {
+            val manager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                ?: return true
+            val processNames = manager.runningAppProcesses
+                ?.mapNotNull { it.processName }
+                .orEmpty()
+            FusionCoreRuntimeProcessIdentity.isRunning(appContext.packageName, processNames)
+        } catch (error: Exception) {
+            RuntimeEvidence.recordCurrent(
+                "RUNTIME_PROCESS_CHECK_FAILED",
+                error.javaClass.simpleName
+            )
+            true
+        }
     }
 
     private fun recordFailure(
