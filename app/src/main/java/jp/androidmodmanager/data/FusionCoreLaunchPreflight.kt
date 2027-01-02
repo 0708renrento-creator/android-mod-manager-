@@ -15,7 +15,9 @@ internal data class FusionCoreLaunchPreflightEvidence(
     val gameIl2CppAbis: Set<String>,
     val gameApkScanComplete: Boolean,
     val gameApkScanNote: String? = null,
-    val storageRootConfigured: Boolean
+    val storageRootConfigured: Boolean,
+    val selectorActivityExported: Boolean? = null,
+    val bootstrapActivityExported: Boolean? = null
 )
 
 data class FusionCoreLaunchPreflightReport(
@@ -26,7 +28,9 @@ data class FusionCoreLaunchPreflightReport(
     val warnings: List<String>,
     val detectedGameIl2CppAbis: List<String>,
     val canOpenFusionCore: Boolean,
-    val isGameLaunchCandidate: Boolean
+    val isGameLaunchCandidate: Boolean,
+    val launchRouteSummary: String,
+    val directBootstrapAvailable: Boolean
 )
 
 internal data class GameIl2CppAbiScanResult(
@@ -99,6 +103,16 @@ object FusionCoreLaunchPreflightAnalyzer {
 
         if (!e.fusionCoreInstalled) blockers += "FusionCoreがインストールされていません。"
         else if (!e.fusionCoreLauncherAvailable) blockers += "FusionCoreの起動用ランチャーActivityを確認できません。"
+        when (e.selectorActivityExported) {
+            true -> Unit
+            false -> blockers += "FusionCoreのSelectorActivityが外部起動可能として公開されていません。"
+            null -> unknowns += "FusionCoreのSelectorActivity公開状態を確認できません。"
+        }
+        when (e.bootstrapActivityExported) {
+            false -> warnings += "BootstrapActivityはexported=falseです。外部アプリから直接呼び出さず、FusionCoreの公開SelectorActivity経由で起動します。"
+            true -> warnings += "BootstrapActivityは公開されていますが、必要な内部起動引数の互換性は未確認です。直接呼び出しません。"
+            null -> unknowns += "FusionCoreのBootstrapActivity公開状態を確認できません。"
+        }
         if (!e.gameInstalled) blockers += "Android版Among Usがインストールされていません。"
         else if (!e.gameLauncherAvailable) blockers += "Among Usの起動Activityを確認できません。"
 
@@ -140,10 +154,17 @@ object FusionCoreLaunchPreflightAnalyzer {
             FusionCoreLaunchPreflightLevel.UNKNOWN -> "APK情報が不足しているため判定保留です"
             FusionCoreLaunchPreflightLevel.BLOCKED -> "FusionCoreの起動条件を満たしていません"
         }
+        val routeSummary = when (e.selectorActivityExported) {
+            true -> "公開起動口：FusionCore SelectorActivity。ゲーム選択後のBootstrap処理はFusionCore内部で実行されます。" +
+                if (e.bootstrapActivityExported == false) " BootstrapActivityは非公開（exported=false）のため、外部アプリから直接起動できません。"
+                else " BootstrapActivityの外部直接起動は引数互換性が未検証のため使用しません。"
+            false -> "FusionCoreの公開SelectorActivityを確認できず、安全な外部起動経路がありません。"
+            null -> "FusionCoreの公開起動経路は未確認です。"
+        }
         val details = "FusionCore公開Androidビルドの " + REQUIRED_ABI +
             " 条件と端末・Among Us APK内のIL2CPP構成を照合しました。検出したIL2CPP ABI：" +
             e.gameIl2CppAbis.sorted().joinToString().ifBlank { "不明" } + "。" +
-            if (candidate) " 静的条件上はFusionCore経由の起動候補です。" else " この結果だけでは起動可否を確定できません。"
+            if (candidate) " 静的条件上はFusionCore経由の起動候補です。" else " この結果だけでは起動可否を確定できません。" + " " + routeSummary
 
         return FusionCoreLaunchPreflightReport(
             level = level,
@@ -152,8 +173,10 @@ object FusionCoreLaunchPreflightAnalyzer {
             blockers = blockers + unknowns,
             warnings = warnings,
             detectedGameIl2CppAbis = e.gameIl2CppAbis.sorted(),
-            canOpenFusionCore = e.fusionCoreInstalled && e.fusionCoreLauncherAvailable,
-            isGameLaunchCandidate = candidate
+            canOpenFusionCore = e.fusionCoreInstalled && e.fusionCoreLauncherAvailable && e.selectorActivityExported == true,
+            isGameLaunchCandidate = candidate && e.selectorActivityExported == true,
+            launchRouteSummary = routeSummary,
+            directBootstrapAvailable = e.bootstrapActivityExported == true
         )
     }
 }
