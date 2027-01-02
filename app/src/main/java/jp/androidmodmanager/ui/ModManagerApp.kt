@@ -347,6 +347,8 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                         snackbar.showSnackbar("アプリ専用のランタイム保存領域へ書き込めません。空き容量とアプリの保存領域を確認してください。")
                     FusionCoreRuntimeLaunchResult.STORAGE_ASSET_SIZE_UNKNOWN ->
                         snackbar.showSnackbar("Among UsのAssets容量を確認できないため、安全のため起動を保留しました。")
+                    FusionCoreRuntimeLaunchResult.RUNTIME_ARCHIVE_SIZE_UNKNOWN ->
+                        snackbar.showSnackbar("内蔵BepInEx/.NETランタイムの展開容量を確認できないため、安全のため起動を保留しました。")
                     FusionCoreRuntimeLaunchResult.EXTERNAL_SPACE_INSUFFICIENT ->
                         snackbar.showSnackbar("共有ストレージの空き容量が足りません。不要なファイルを整理してから再試行してください。")
                     FusionCoreRuntimeLaunchResult.APP_SPACE_INSUFFICIENT ->
