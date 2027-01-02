@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
+import dev.allofus.fusioncore.tools.RuntimeEvidence
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -456,27 +457,17 @@ class FusionCoreIntegration(private val context: Context) {
             crashLogName = selectedCrash?.name,
             crashLogText = crashText
         )
-        val evidencePreferences = context.getSharedPreferences(
-            FusionCoreRuntimeLaunchEvidenceStore.PREFERENCES_NAME,
-            Context.MODE_PRIVATE
-        )
         val evidence = FusionCoreRuntimeLaunchEvidenceAnalyzer.analyze(
-            requestedAtMs = evidencePreferences.getLong(
-                FusionCoreRuntimeLaunchEvidenceStore.KEY_REQUESTED_AT_MS,
-                0L
-            ).takeIf { it > 0L },
-            activityAcceptedAtMs = evidencePreferences.getLong(
-                FusionCoreRuntimeLaunchEvidenceStore.KEY_ACTIVITY_ACCEPTED_AT_MS,
-                0L
-            ).takeIf { it > 0L },
-            failureCode = evidencePreferences.getString(
-                FusionCoreRuntimeLaunchEvidenceStore.KEY_FAILURE_CODE,
-                null
-            ),
+            rawEvents = RuntimeEvidence.read(context),
             logLastModifiedMs = selectedLog?.lastModified()?.takeIf { it > 0L },
             chainloaderComplete = report.startupComplete
         )
-        report.copy(details = report.details + "\n" + "内蔵起動との照合：" + evidence.message)
+        val evidenceDetail = buildString {
+            append("内蔵ランタイム段階：").append(evidence.message)
+            evidence.gameActivityClass?.let { append("\nゲームActivity：").append(it) }
+            if (evidence.eventCount > 0) append("\n記録イベント数：").append(evidence.eventCount)
+        }
+        report.copy(details = report.details + "\n" + evidenceDetail)
     }
 
     /**
