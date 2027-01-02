@@ -7,7 +7,8 @@ data class FusionCoreAssemblyIdentity(
     val version: String,
     val relativePath: String,
     val isPlugin: Boolean,
-    val typeDefinitions: List<AssemblyTypeDefinitionEvidence> = emptyList()
+    val typeDefinitions: List<AssemblyTypeDefinitionEvidence> = emptyList(),
+    val apiSurfaceComplete: Boolean = true
 )
 
 data class FusionCorePluginAssembly(
@@ -19,7 +20,8 @@ data class FusionCorePluginAssembly(
     val metadataParsed: Boolean,
     val typeReferences: List<AssemblyTypeReferenceEvidence> = emptyList(),
     val memberReferences: List<AssemblyMemberReferenceEvidence> = emptyList(),
-    val typeDefinitions: List<AssemblyTypeDefinitionEvidence> = emptyList()
+    val typeDefinitions: List<AssemblyTypeDefinitionEvidence> = emptyList(),
+    val apiSurfaceComplete: Boolean = true
 )
 
 enum class AssemblyDependencyFindingType {
@@ -143,19 +145,20 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
         data class AvailableType(
             val assemblyName: String,
             val type: AssemblyTypeDefinitionEvidence,
-            val relativePath: String
+            val relativePath: String,
+            val apiSurfaceComplete: Boolean
         )
 
         val availableTypes = buildList {
             runtimeAssemblies.forEach { assembly ->
                 assembly.typeDefinitions.forEach { type ->
-                    add(AvailableType(assembly.name, type, assembly.relativePath))
+                    add(AvailableType(assembly.name, type, assembly.relativePath, assembly.apiSurfaceComplete))
                 }
             }
             pluginAssemblies.forEach { assembly ->
                 val assemblyName = assembly.assemblyName ?: return@forEach
                 assembly.typeDefinitions.forEach { type ->
-                    add(AvailableType(assemblyName, type, assembly.relativePath))
+                    add(AvailableType(assemblyName, type, assembly.relativePath, assembly.apiSurfaceComplete))
                 }
             }
         }
@@ -172,15 +175,13 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
                 if (normalize(targetAssembly) !in scannedAssemblyNames) return@typeLoop
                 val key = normalize(targetAssembly) + "|" + normalize(reference.fullName)
                 val matchingTypes = typeGroups[key].orEmpty()
-                val inspectedTarget = allAvailable.any { available ->
-                    normalize(available.name) == normalize(targetAssembly) &&
-                        if (available.isPlugin) {
-                            pluginAssemblies.firstOrNull { it.relativePath == available.relativePath }
-                                ?.typeDefinitions?.isNotEmpty() == true
-                        } else {
-                            runtimeAssemblies.firstOrNull { it.relativePath == available.relativePath }
-                                ?.typeDefinitions?.isNotEmpty() == true
-                        }
+                val targetAssemblies = allAvailable.filter {
+                    normalize(it.name) == normalize(targetAssembly)
+                }
+                val inspectedTarget = targetAssemblies.isNotEmpty() && targetAssemblies.all { available ->
+                    available.isPlugin
+                        ? pluginAssemblies.firstOrNull { it.relativePath == available.relativePath }?.apiSurfaceComplete == true
+                        : runtimeAssemblies.firstOrNull { it.relativePath == available.relativePath }?.apiSurfaceComplete == true
                 }
                 if (matchingTypes.isEmpty() && inspectedTarget) {
                     apiFindings += FusionCoreApiFinding(
@@ -208,7 +209,7 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
                         AssemblyMemberKind.FIELD -> member.memberName in available.type.fieldNames
                     }
                 }
-                if (!memberExists) {
+                if (!memberExists && matchingTypes.all { it.apiSurfaceComplete }) {
                     val typeWasParsed = matchingTypes.isNotEmpty()
                     if (typeWasParsed) {
                         apiFindings += FusionCoreApiFinding(
