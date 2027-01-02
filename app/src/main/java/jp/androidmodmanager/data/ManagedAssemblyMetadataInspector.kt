@@ -59,7 +59,8 @@ data class ManagedAssemblyMetadataEvidence(
     val typeReferences: List<AssemblyTypeReferenceEvidence> = emptyList(),
     val memberReferences: List<AssemblyMemberReferenceEvidence> = emptyList(),
     val typeDefinitions: List<AssemblyTypeDefinitionEvidence> = emptyList(),
-    val apiSurfaceComplete: Boolean = false
+    val apiSurfaceComplete: Boolean = false,
+    val pinvokeMethodCount: Int? = null
 )
 
 /**
@@ -265,6 +266,7 @@ object ManagedAssemblyMetadataInspector {
         val memberReferences = readMemberReferences(
             bytes, strings, blobs, tableLayout, rawTypeReferences, rawTypeDefinitions, assemblyInfo.first
         )
+        val pinvokeMethodCount = countPInvokeMethodDefinitions(bytes, tableLayout)
         val typeReferences = rawTypeReferences.filter { it.fullName.isNotBlank() }
         val typeDefinitions = rawTypeDefinitions.filter { it.fullName.isNotBlank() }
         val apiSurfaceComplete = tableLayout.rowCounts[1] <= MAX_TYPE_REFERENCES &&
@@ -280,6 +282,7 @@ object ManagedAssemblyMetadataInspector {
             memberReferences.size == tableLayout.rowCounts[10] &&
             rawTypeDefinitions.sumOf { it.methods.size } == tableLayout.rowCounts[6] &&
             rawTypeDefinitions.sumOf { it.fields.size } == tableLayout.rowCounts[4] &&
+            pinvokeMethodCount != null &&
             tableLayout.rowCounts[39] == 0 && tableLayout.rowCounts[41] == 0
 
         return ManagedAssemblyMetadataEvidence(
@@ -295,11 +298,13 @@ object ManagedAssemblyMetadataInspector {
                 if (tableLayout.rowCounts[10] > memberReferences.size) add("MemberRefテーブルの一部または未対応形式を省略しました。")
                 if (rawTypeDefinitions.count { it.fullName.isBlank() } > 0) add("TypeDefテーブルの一部を解析できませんでした。")
                 if (!apiSurfaceComplete) add("API定義一覧が安全な解析上限を超えたか、不完全なため、不在判定を省略します。")
+                if (pinvokeMethodCount == null) add("P/Invokeメソッドの属性を完全に確認できませんでした。")
             },
             typeReferences = typeReferences.take(MAX_TYPE_REFERENCES),
             memberReferences = memberReferences.take(MAX_MEMBER_REFERENCES),
             typeDefinitions = typeDefinitions.take(MAX_TYPE_DEFINITIONS),
-            apiSurfaceComplete = apiSurfaceComplete
+            apiSurfaceComplete = apiSurfaceComplete,
+            pinvokeMethodCount = pinvokeMethodCount
         )
     }
 
@@ -719,6 +724,24 @@ object ManagedAssemblyMetadataInspector {
                 )
             }
         }
+    }
+
+    private fun countPInvokeMethodDefinitions(
+        bytes: ByteArray,
+        layout: TableLayout
+    ): Int? {
+        val count = layout.rowCounts[6]
+        if (count > MAX_TOTAL_METHOD_DEFINITIONS) return null
+        if (count == 0) return 0
+        val start = layout.rowStarts[6]
+        if (start < 0) return null
+        var pinvokeCount = 0
+        repeat(count) { index ->
+            val methodRow = start + index * layout.rowSizes[6]
+            val flags = readIndex(bytes, methodRow + 6, 2) ?: return null
+            if ((flags and METHOD_ATTRIBUTE_PINVOKE_IMPL) != 0) pinvokeCount++
+        }
+        return pinvokeCount
     }
 
     private fun readMemberReferences(
@@ -1152,6 +1175,7 @@ object ManagedAssemblyMetadataInspector {
     private const val MAX_TOTAL_FIELD_DEFINITIONS = 40_000
     private const val MAX_NESTED_TYPE_DEPTH = 8
     private const val FIELD_SIGNATURE_CALLING_CONVENTION = 0x06
+    private const val METHOD_ATTRIBUTE_PINVOKE_IMPL = 0x2000
     private const val MAX_FRAMEWORKS = 6
     private const val MAX_STRING_BYTES = 4096
     private const val MAX_BLOB_BYTES = 4096
