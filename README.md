@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 38
+# Among Us MOD Manager (Android) — Phase 40
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -477,6 +477,7 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 **Phase 39 validation boundary:** A complete APK proves only that the expected runtime components were packaged. It does not prove physical-device Bootstrap startup, Unity/IL2CPP initialization, Chainloader completion, individual MOD loading or gameplay behavior. These still require device testing.
 
 ### Phase 40 — Safe runtime launch preflight
+- Debug package uses `jp.androidmodmanager.phase40`, versionCode `40`, and `0.40.0-phase40`. It installs side-by-side with the Phase 38 app; app-private databases and imported files are not automatically migrated between package IDs.
 - Before starting Bootstrap, calculate the uncompressed size of game APK `assets/` entries using the same scope as FusionCore's asset-copy routine.
 - Reuse the existing asset cache only when its `.fusion_copied` fingerprint matches the installed base/split APK contents.
 - Perform temporary create/write/sync/delete probes in the shared FusionCore directory and the app-private runtime directory.
