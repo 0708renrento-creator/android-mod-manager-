@@ -1262,23 +1262,12 @@ class FusionCoreIntegration(private val context: Context) {
         record: FusionCoreManagedInstall,
         expectedFiles: List<PreparedFusionPluginFile>
     ): Boolean {
-        if (record.rootPath != legacyRoot || record.files.size != expectedFiles.size) return false
-        val expectedByPath = expectedFiles.associateBy { it.relativePath.lowercase(Locale.ROOT) }
-        if (expectedByPath.size != expectedFiles.size) return false
-        val recordedByPath = mutableMapOf<String, FusionCoreManagedFile>()
-        for (recorded in record.files) {
-            val prefix = "$legacyRoot/"
-            if (!recorded.relativePath.startsWith(prefix)) return false
-            val relative = recorded.relativePath.removePrefix(prefix)
-            if (recordedByPath.put(relative.lowercase(Locale.ROOT), recorded) != null) return false
+        if (!FusionCoreLegacyPackageAdoption.recordMatches(legacyRoot, record, expectedFiles)) {
+            return false
         }
-        if (recordedByPath.keys != expectedByPath.keys) return false
-
-        for ((key, expected) in expectedByPath) {
-            val recorded = recordedByPath[key] ?: return false
-            if (!recorded.sha256.equals(expected.sha256, ignoreCase = true) ||
-                recorded.sizeBytes != expected.sizeBytes
-            ) return false
+        // A valid ownership record is not enough: verify every recorded file still exists
+        // at the expected destination with its staged SHA-256 before reusing the old root.
+        for (expected in expectedFiles) {
             val document = findDocument(packageFolder, expected.relativePath) ?: return false
             if (!document.isFile) return false
             val actualHash = runCatching { hashDocument(document.uri) }.getOrNull() ?: return false
