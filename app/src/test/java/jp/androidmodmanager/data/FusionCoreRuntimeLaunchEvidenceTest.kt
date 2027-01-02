@@ -5,12 +5,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FusionCoreRuntimeLaunchEvidenceTest {
+    private val session = "12345678-1234-1234-1234-123456789abc"
+
     @Test
-    fun doesNotInferEmbeddedLaunchFromOldLogsWithoutManagerRequest() {
+    fun ignoresLogsWhenNoManagerLaunchRequestExists() {
         val report = analyze(
-            requested = null,
-            accepted = null,
-            failure = null,
+            events = event("BOOTSTRAP_ACTIVITY_CREATED", 11_000L),
             logModified = 50_000L,
             chainloaderComplete = true
         )
@@ -18,11 +18,24 @@ class FusionCoreRuntimeLaunchEvidenceTest {
     }
 
     @Test
-    fun reportsPreflightOrActivityLaunchFailure() {
+    fun rejectsMalformedAndCrossSessionEvents() {
+        val old = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        val raw = listOf(
+            "bad-line",
+            "10000\t123\tinvalid-session\tLAUNCH_REQUESTED\t",
+            "10000\t123\t$session\tBAD EVENT\t",
+            event("LAUNCH_REQUESTED", 10_000L),
+            event("BOOTSTRAP_ACTIVITY_CREATED", 11_000L, session = old)
+        ).joinToString("\n")
+        val report = analyze(raw, 30_000L, true)
+        assertEquals(FusionCoreRuntimeEvidenceState.BOOTSTRAP_START_NOT_CONFIRMED, report.state)
+    }
+
+    @Test
+    fun reportsPreflightFailure() {
         val report = analyze(
-            requested = 10_000L,
-            accepted = null,
-            failure = "DEVICE_ABI_UNSUPPORTED",
+            events = event("LAUNCH_REQUESTED", 10_000L) +
+                event("LAUNCH_FAILED", 10_010L, "DEVICE_ABI_UNSUPPORTED"),
             logModified = null,
             chainloaderComplete = false
         )
@@ -31,77 +44,93 @@ class FusionCoreRuntimeLaunchEvidenceTest {
     }
 
     @Test
-    fun requiresBootstrapActivityStartToBeRecorded() {
-        val report = analyze(
-            requested = 10_000L,
-            accepted = null,
-            failure = null,
-            logModified = 20_000L,
-            chainloaderComplete = true
+    fun distinguishesAcceptedIntentFromBootstrapProcessCreation() {
+        val accepted = event("LAUNCH_REQUESTED", 10_000L) +
+            event("BOOTSTRAP_START_ACCEPTED", 10_100L)
+        assertEquals(
+            FusionCoreRuntimeEvidenceState.BOOTSTRAP_PROCESS_NOT_REACHED,
+            analyze(accepted, 20_000L, true).state
         )
-        assertEquals(FusionCoreRuntimeEvidenceState.ACTIVITY_START_NOT_CONFIRMED, report.state)
     }
 
     @Test
-    fun doesNotGuessWhenSafProviderHasNoModificationTimestamp() {
-        val report = analyze(
-            requested = 10_000L,
-            accepted = 11_000L,
-            failure = null,
-            logModified = 0L,
-            chainloaderComplete = true
+    fun detectsFallbackStubInsteadOfGameActivityHandoff() {
+        val raw = event("LAUNCH_REQUESTED", 10_000L) +
+            event("BOOTSTRAP_START_ACCEPTED", 10_100L) +
+            event("BOOTSTRAP_ACTIVITY_CREATED", 10_200L) +
+            event("FALLBACK_STUB_CREATED", 10_300L, "dev.allofus.fusioncore.StubActivity")
+        assertEquals(
+            FusionCoreRuntimeEvidenceState.FALLBACK_STUB_REACHED,
+            analyze(raw, 20_000L, true).state
         )
-        assertEquals(FusionCoreRuntimeEvidenceState.LOG_TIMESTAMP_UNKNOWN, report.state)
     }
 
     @Test
-    fun marksOldLogAsNotRelatedToLatestLaunchRequest() {
-        val report = analyze(
-            requested = 20_000L,
-            accepted = 21_000L,
-            failure = null,
-            logModified = 10_000L,
-            chainloaderComplete = true
+    fun reportsGameActivityThatNeverResumed() {
+        val raw = bootstrapEvents() + event("GAME_ACTIVITY_CREATED", 10_300L, "UnityPlayerActivity")
+        assertEquals(
+            FusionCoreRuntimeEvidenceState.GAME_ACTIVITY_NOT_RESUMED,
+            analyze(raw, 20_000L, true).state
         )
+    }
+
+    @Test
+    fun confirmsGameActivityResumedButKeepsLoaderUnconfirmedWithoutChainloader() {
+        val raw = bootstrapEvents() +
+            event("GAME_ACTIVITY_PREPARED", 10_250L, "com.innersloth.spacemafia.UnityPlayerActivity") +
+            event("GAME_ACTIVITY_CREATED", 10_300L, "com.innersloth.spacemafia.UnityPlayerActivity") +
+            event("GAME_ACTIVITY_RESUMED", 10_400L, "com.innersloth.spacemafia.UnityPlayerActivity")
+        val report = analyze(raw, 20_000L, false)
+        assertEquals(FusionCoreRuntimeEvidenceState.GAME_ACTIVITY_RESUMED, report.state)
+        assertEquals("com.innersloth.spacemafia.UnityPlayerActivity", report.gameActivityClass)
+    }
+
+    @Test
+    fun rejectsOldBepInExLogAfterGameActivityResumed() {
+        val report = analyze(fullGameEvents(), 9_000L, true)
         assertEquals(FusionCoreRuntimeEvidenceState.LOG_NOT_UPDATED_AFTER_LAUNCH, report.state)
     }
 
     @Test
-    fun distinguishesUpdatedLogFromCompletedChainloader() {
-        val report = analyze(
-            requested = 20_000L,
-            accepted = 21_000L,
-            failure = null,
-            logModified = 22_000L,
-            chainloaderComplete = false
-        )
-        assertEquals(FusionCoreRuntimeEvidenceState.CHAINLOADER_NOT_COMPLETED, report.state)
+    fun distinguishesUnknownLogTimestamp() {
+        val report = analyze(fullGameEvents(), null, true)
+        assertEquals(FusionCoreRuntimeEvidenceState.LOG_TIMESTAMP_UNKNOWN, report.state)
     }
 
     @Test
-    fun confirmsLoaderCompletionOnlyWhenLogUpdatedAfterLaunchRequest() {
-        val report = analyze(
-            requested = 20_000L,
-            accepted = 21_000L,
-            failure = null,
-            logModified = 22_000L,
-            chainloaderComplete = true
-        )
+    fun confirmsChainloaderOnlyAfterGameActivityAndFreshLog() {
+        val report = analyze(fullGameEvents(), 20_000L, true)
         assertEquals(FusionCoreRuntimeEvidenceState.CHAINLOADER_COMPLETED, report.state)
-        assertTrue(report.message.contains("保証するものではありません"))
+        assertTrue(report.message.contains("別途テスト"))
     }
 
-    private fun analyze(
-        requested: Long?,
-        accepted: Long?,
-        failure: String?,
-        logModified: Long?,
-        chainloaderComplete: Boolean
-    ) = FusionCoreRuntimeLaunchEvidenceAnalyzer.analyze(
-        requestedAtMs = requested,
-        activityAcceptedAtMs = accepted,
-        failureCode = failure,
-        logLastModifiedMs = logModified,
-        chainloaderComplete = chainloaderComplete
-    )
+    @Test
+    fun ignoresPreviousSessionEventsWhenCurrentSessionRequestIsLatest() {
+        val old = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        val raw = event("LAUNCH_REQUESTED", 1_000L, session = old) +
+            event("BOOTSTRAP_ACTIVITY_CREATED", 1_100L, session = old) +
+            fullGameEvents()
+        assertEquals(
+            FusionCoreRuntimeEvidenceState.CHAINLOADER_COMPLETED,
+            analyze(raw, 20_000L, true).state
+        )
+    }
+
+    private fun bootstrapEvents() =
+        event("LAUNCH_REQUESTED", 10_000L) +
+            event("BOOTSTRAP_START_ACCEPTED", 10_100L) +
+            event("BOOTSTRAP_ACTIVITY_CREATED", 10_200L) +
+            event("BOOTSTRAP_ACTIVITY_RESUMED", 10_210L)
+
+    private fun fullGameEvents() = bootstrapEvents() +
+        event("GAME_INSTRUMENTATION_INSTALLED", 10_220L) +
+        event("GAME_ACTIVITY_PREPARED", 10_250L, "com.innersloth.spacemafia.UnityPlayerActivity") +
+        event("GAME_ACTIVITY_CREATED", 10_300L, "com.innersloth.spacemafia.UnityPlayerActivity") +
+        event("GAME_ACTIVITY_RESUMED", 10_400L, "com.innersloth.spacemafia.UnityPlayerActivity")
+
+    private fun event(type: String, time: Long, detail: String = "", session: String = this.session) =
+        "$time\t1234\t$session\t$type\t$detail"
+
+    private fun analyze(events: String, logModified: Long?, chainloaderComplete: Boolean) =
+        FusionCoreRuntimeLaunchEvidenceAnalyzer.analyze(events, logModified, chainloaderComplete)
 }
