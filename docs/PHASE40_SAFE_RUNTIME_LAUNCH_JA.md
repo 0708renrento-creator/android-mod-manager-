@@ -9,7 +9,7 @@ FusionCoreのBootstrapを開始する前に、実際の保存先へ書き込め�
 - Android版Among Usのbase APKとsplit APKを読み取り、FusionCoreの `copyAssets()` と同じ対象である `assets/` エントリーの未圧縮サイズを合計する。
 - 同じAPK構成から計算したSHA-256 fingerprintと `FusionCore/<game package>/Assets/.fusion_copied` を比較する。一致した場合はAssetsを再コピーしない前提で見積もる。
 - 共有ストレージの `FusionCore` とアプリ専用の `fusion_runtime` へ小さな一時ファイルを作成し、同期書き込み後に削除する。削除できなかった一時ファイルは再度削除を試す。
-- 外部ストレージはAssetsコピー予定容量 + 128 MiB、アプリ専用ストレージは初回ランタイム展開時256 MiB、既存の.NETコアファイルが揃っている場合96 MiBを最低空き容量として要求する。
+- 外部ストレージはAssetsコピー予定容量 + 128 MiB、アプリ専用ストレージはランタイムが既に存在する場合も常に256 MiBを最低空き容量として要求する。部分展開を完了済みと誤認しないため、アプリ専用領域の余裕は起動ごとに確認する。
 - APK ZIPの読み取り不能、Assetsサイズ不明、書き込み不可、または空き容量不足の場合はBootstrapを開始しない。既存Assets、BepInEx、MOD、Roomデータ、バックアップは削除・上書きしない。
 
 ## 二重起動防止
