@@ -1541,6 +1541,7 @@ private fun FusionCoreAssemblyCompatibilityCard(
                                 jp.androidmodmanager.data.FusionCoreApiFindingType.FIELD_NOT_FOUND_ON_DECLARING_TYPE -> "参照フィールドが見つからない候補"
                                 jp.androidmodmanager.data.FusionCoreApiFindingType.METHOD_SIGNATURE_MISMATCH -> "メソッド署名が一致しない候補"
                                 jp.androidmodmanager.data.FusionCoreApiFindingType.FIELD_SIGNATURE_MISMATCH -> "フィールド型が一致しない候補"
+                                jp.androidmodmanager.data.FusionCoreApiFindingType.MEMBER_SIGNATURE_UNKNOWN -> "CLRメンバー署名を解析できず互換性未判定"
                                 jp.androidmodmanager.data.FusionCoreApiFindingType.METHOD_NOT_ACCESSIBLE -> "メソッドのアクセス権が不足する候補"
                                 jp.androidmodmanager.data.FusionCoreApiFindingType.FIELD_NOT_ACCESSIBLE -> "フィールドのアクセス権が不足する候補"
                             }
