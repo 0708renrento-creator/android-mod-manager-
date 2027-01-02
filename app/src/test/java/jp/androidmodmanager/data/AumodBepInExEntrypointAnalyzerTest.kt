@@ -55,6 +55,20 @@ class AumodBepInExEntrypointAnalyzerTest {
     }
 
     @Test
+    fun rejectsPluginWithoutPublicParameterlessConstructor() {
+        val plugin = type(
+            "Plugin",
+            "BepInEx.Unity.IL2CPP.BasePlugin",
+            "BepInEx.Unity.IL2CPP",
+            hasPublicParameterlessConstructor = false
+        )
+        val report = AumodBepInExEntrypointAnalyzer.analyzeMetadata(
+            metadata("SampleMod", plugin, listOf("Plugin"))
+        )
+        assertEquals(AumodEntrypointStatus.PLUGIN_CONSTRUCTOR_NOT_FOUND, report.status)
+    }
+
+    @Test
     fun rejectsAbstractAndInterfacePluginTypes() {
         val abstractType = type(
             "AbstractPlugin",
@@ -154,15 +168,40 @@ class AumodBepInExEntrypointAnalyzerTest {
         baseAssembly: String? = null,
         isAbstract: Boolean = false,
         isInterface: Boolean = false,
-        baseTypeIsUnknown: Boolean = false
+        baseTypeIsUnknown: Boolean = false,
+        hasPublicParameterlessConstructor: Boolean = true
     ) = AssemblyTypeDefinitionEvidence(
         fullName = name,
-        methodNames = listOf("Load"),
+        methodNames = listOf("Load", ".ctor"),
         fieldNames = emptyList(),
+        methods = buildList {
+            if (hasPublicParameterlessConstructor) {
+                add(
+                    AssemblyMethodDefinitionEvidence(
+                        name = ".ctor",
+                        normalizedSignature = "method[cc=0;generic=0;hasThis=true;explicitThis=false;sentinel=false;return=void;parameters=]",
+                        externallyVisible = true,
+                        isPublic = true,
+                        isStatic = false
+                    )
+                )
+            }
+            add(
+                AssemblyMethodDefinitionEvidence(
+                    name = "Load",
+                    normalizedSignature = "method[cc=0;generic=0;hasThis=true;explicitThis=false;sentinel=false;return=void;parameters=]",
+                    externallyVisible = true,
+                    isPublic = true,
+                    isStatic = false
+                )
+            )
+        },
+        fields = emptyList(),
         baseTypeFullName = base,
         baseTypeAssemblyName = baseAssembly,
         isAbstract = isAbstract,
         isInterface = isInterface,
-        baseTypeIsUnknown = baseTypeIsUnknown
+        baseTypeIsUnknown = baseTypeIsUnknown,
+        isPublic = true
     )
 }
