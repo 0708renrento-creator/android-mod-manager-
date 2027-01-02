@@ -479,23 +479,47 @@ class FusionCoreIntegration(private val context: Context) {
         require(expectedHash.matches(Regex("[a-f0-9]{64}"))) {
             "MODパッケージのSHA-256情報が正しくありません"
         }
-        if (isAumod) {
-            require(hashFile(source) == expectedHash) {
-                "解析後にAUMODが変更された可能性があります。もう一度解析してください"
-            }
-            val hasMatchingVerifiedArchive = metadata.detectedFormat == "AUMOD Android MOD package" &&
-                metadata.detectedComponents.lineSequence().any {
-                    it.trim().equals("AUMOD archive SHA-256: $expectedHash", ignoreCase = true)
+        val aumodInspection = if (isAumod) {
+            AumodPackageInspector.inspect(source).also { inspection ->
+                require(inspection.archiveSha256 == expectedHash) {
+                    "解析後にAUMODが変更された可能性があります。もう一度解析してください"
                 }
-            require(hasMatchingVerifiedArchive) {
-                "解析記録に一致するAUMOD検証結果がありません。もう一度AUMODを解析してください"
+                require(
+                    AumodRuntimeCompatibility.supportsDeviceAbis(
+                        Build.SUPPORTED_ABIS.toList(),
+                        inspection.manifest.abis
+                    )
+                ) {
+                    "この端末はAUMOD v1のarm64-v8a実行要件に対応していません。ファイルは導入しませんでした。"
+                }
+                val manifest = inspection.manifest
+                require(
+                    metadata.detectedFormat == "AUMOD Android MOD package" &&
+                        metadata.modId == manifest.modId &&
+                        metadata.modName == manifest.name &&
+                        metadata.version == manifest.version &&
+                        metadata.gameVersion == manifest.gameVersion &&
+                        metadata.loader == "BepInEx Fusion"
+                ) {
+                    "解析記録とAUMODマニフェストが一致しません。もう一度解析してください"
+                }
             }
         } else {
             require(hashFile(source) == expectedHash) {
                 "取り込み後にMODパッケージが変更された可能性があります。もう一度取り込んでください"
             }
+            null
         }
-        deploymentPreflight(file, metadata, installedGameVersion, expectedHash)
+        deploymentPreflight(
+            file,
+            metadata,
+            installedGameVersion,
+            expectedHash,
+            aumodInspection?.manifest?.files
+                ?.filter { it.role == "entrypoint" || it.role == "managed-library" }
+                ?.map { it.path }
+                .orEmpty()
+        )
     }
 
     /**
@@ -527,6 +551,14 @@ class FusionCoreIntegration(private val context: Context) {
                 require(inspection.archiveSha256 == expectedArchiveHash) {
                     "AUMODのSHA-256が取り込み時の記録と一致しません"
                 }
+                require(
+                    AumodRuntimeCompatibility.supportsDeviceAbis(
+                        Build.SUPPORTED_ABIS.toList(),
+                        inspection.manifest.abis
+                    )
+                ) {
+                    "この端末はAUMOD v1のarm64-v8a実行要件に対応していません。導入を停止しました。"
+                }
             }
         } else {
             require(hashFile(source) == expectedArchiveHash) {
@@ -557,7 +589,11 @@ class FusionCoreIntegration(private val context: Context) {
             file,
             packageMetadata,
             currentGame.versionName.takeIf { currentGame.installed },
-            expectedArchiveHash
+            expectedArchiveHash,
+            aumodInspection?.manifest?.files
+                ?.filter { it.role == "entrypoint" || it.role == "managed-library" }
+                ?.map { it.path }
+                .orEmpty()
         )
         require(!preflight.blocksInstallation) {
             "導入前診断で停止しました：\n" + preflight.blockingSummary()
@@ -1230,19 +1266,8 @@ class FusionCoreIntegration(private val context: Context) {
     }
 
     private fun createPackageFolderName(displayName: String, archiveHash: String): String {
-        val base = displayName.substringBeforeLast('.')
-            .map { character ->
-                if (character.isLetterOrDigit() || character == '.' || character == '_' || character == '-') {
-                    character
-                } else {
-                    '_'
-                }
-            }
-            .joinToString("")
-            .take(64)
-            .trim('_')
-            .ifBlank { "AndroidMod" }
-        return base + "-" + archiveHash.take(8)
+        // Display names are stored separately. The filesystem identity is the complete archive hash.
+        return FusionCorePackageIdentity.rootPath(archiveHash)
     }
 
     /**
