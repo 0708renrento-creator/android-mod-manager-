@@ -522,6 +522,7 @@ class FusionCoreIntegration(private val context: Context) {
             }
             null
         }
+        aumodInspection?.let { validateAumodBepInExEntrypoint(source, it) }
         deploymentPreflight(
             file,
             metadata,
@@ -597,6 +598,7 @@ class FusionCoreIntegration(private val context: Context) {
                 "AUMODの解析記録と、導入直前に再検証したマニフェストが一致しません"
             }
         }
+        aumodInspection?.let { validateAumodBepInExEntrypoint(source, it) }
         val preflight = deploymentPreflight(
             file,
             packageMetadata,
@@ -1128,6 +1130,22 @@ class FusionCoreIntegration(private val context: Context) {
         val uninspectedManagedModCount: Int,
         val untrackedExternalModCount: Int?
     )
+
+    /**
+     * AUMOD v1 targets the embedded BepInEx Fusion IL2CPP loader. A managed DLL alone
+     * is not a Chainloader entrypoint; require a verified concrete BasePlugin class
+     * carrying BepInPlugin metadata before allowing package deployment.
+     */
+    private fun validateAumodBepInExEntrypoint(
+        source: File,
+        inspection: AumodPackageInspection
+    ) {
+        val report = AumodBepInExEntrypointAnalyzer.inspectArchive(source, inspection)
+        require(report.isVerified) {
+            "AUMODのentrypointがBepInEx Fusion IL2CPPプラグインとして確認できません。導入を停止しました：${report.details}" +
+                report.pluginTypes.takeIf { it.isNotEmpty() }?.joinToString("、", prefix = "\n候補クラス：").orEmpty()
+        }
+    }
 
     private fun deploymentPreflight(
         file: ImportedFile,
