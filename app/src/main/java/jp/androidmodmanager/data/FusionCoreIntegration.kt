@@ -197,13 +197,28 @@ class FusionCoreIntegration(private val context: Context) {
                 ?: pluginsFolder.createDirectory(packageName)
                 ?: error("FusionCoreのpluginsフォルダーにMOD用フォルダーを作成できません")
             val createdPackageFolder = existingPackage == null
+            val createdFiles = mutableListOf<Pair<DocumentFile, String>>()
+            val createdDirectories = mutableListOf<Pair<DocumentFile, String>>()
             var newlyInstalledFiles = 0
             try {
                 prepared.files.forEach { item ->
                     val pathSegments = item.relativePath.split('/')
                     var destinationDirectory = packageFolder
+                    var relativeDirectory = ""
                     pathSegments.dropLast(1).forEach { segment ->
-                        destinationDirectory = ensureDirectory(destinationDirectory, segment)
+                        relativeDirectory = if (relativeDirectory.isEmpty()) segment else "$relativeDirectory/$segment"
+                        val existingDirectory = destinationDirectory.findFile(segment)
+                        if (existingDirectory != null) {
+                            require(existingDirectory.isDirectory) {
+                                "導入先にフォルダー以外の同名項目があります：$relativeDirectory"
+                            }
+                            destinationDirectory = existingDirectory
+                        } else {
+                            val createdDirectory = destinationDirectory.createDirectory(segment)
+                                ?: error("FusionCoreの保存先フォルダーを作成できません：$relativeDirectory")
+                            createdDirectories += createdDirectory to relativeDirectory
+                            destinationDirectory = createdDirectory
+                        }
                     }
                     val destinationName = pathSegments.last()
                     val existingFile = destinationDirectory.findFile(destinationName)
@@ -217,32 +232,32 @@ class FusionCoreIntegration(private val context: Context) {
 
                     val destination = destinationDirectory.createFile("application/octet-stream", destinationName)
                         ?: error("FusionCoreの保存先を作成できません：${item.relativePath}")
-                    try {
-                        val copiedHash = copyFileAndHash(item.localFile, destination.uri)
-                        require(copiedHash == item.sha256 && hashDocument(destination.uri) == item.sha256) {
-                            "コピー後の検証に失敗しました：${item.relativePath}"
-                        }
-                        newlyInstalledFiles++
-                    } catch (error: Throwable) {
-                        val removed = runCatching { destination.delete() }.getOrDefault(false)
-                        if (!removed) {
-                            throw IllegalStateException(
-                                "コピーに失敗し、途中ファイルを削除できませんでした：${item.relativePath}",
-                                error
-                            )
-                        }
-                        throw error
+                    createdFiles += destination to item.relativePath
+                    val copiedHash = copyFileAndHash(item.localFile, destination.uri)
+                    require(copiedHash == item.sha256 && hashDocument(destination.uri) == item.sha256) {
+                        "コピー後の検証に失敗しました：${item.relativePath}"
                     }
+                    newlyInstalledFiles++
                 }
             } catch (error: Throwable) {
+                val cleanupFailures = mutableListOf<String>()
+                createdFiles.asReversed().forEach { (document, relativePath) ->
+                    val removed = runCatching { document.delete() }.getOrDefault(false)
+                    if (!removed) cleanupFailures += relativePath
+                }
+                createdDirectories.asReversed().forEach { (document, relativePath) ->
+                    val removed = runCatching { document.delete() }.getOrDefault(false)
+                    if (!removed) cleanupFailures += "$relativePath/"
+                }
                 if (createdPackageFolder) {
                     val removed = runCatching { packageFolder.delete() }.getOrDefault(false)
-                    if (!removed) {
-                        throw IllegalStateException(
-                            "導入に失敗し、作成したMODフォルダーを削除できませんでした。FusionCore/plugins/$packageName を確認してください。",
-                            error
-                        )
-                    }
+                    if (!removed) cleanupFailures += "$packageName/"
+                }
+                if (cleanupFailures.isNotEmpty()) {
+                    throw IllegalStateException(
+                        "導入に失敗し、一部の途中ファイルを削除できませんでした。FusionCore/plugins内を確認してください：${cleanupFailures.joinToString("、")}",
+                        error
+                    )
                 }
                 throw error
             }
