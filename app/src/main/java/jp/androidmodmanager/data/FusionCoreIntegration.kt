@@ -654,13 +654,42 @@ class FusionCoreIntegration(private val context: Context) {
             val bepinexFolder = ensureDirectory(gameFolder, "BepInEx")
             val pluginsFolder = ensureDirectory(bepinexFolder, "plugins")
             val packageName = createPackageFolderName(file.displayName, expectedArchiveHash)
-            val existingPackage = pluginsFolder.findFile(packageName)
+            val legacyRoot = FusionCorePackageIdentity.legacyRootPath(file.displayName, expectedArchiveHash)
+            val recordsBeforeInstall = readManagedInstallRecords()
+            val legacyRecord = recordsBeforeInstall.firstOrNull {
+                it.rootPath == legacyRoot && it.displayName == file.displayName
+            }
+            val legacyPackage = pluginsFolder.findFile(legacyRoot)
+            val currentPackage = pluginsFolder.findFile(packageName)
+
+            require(!(legacyPackage != null && currentPackage != null)) {
+                "旧形式と新形式の導入フォルダーが両方あります。内容を自動統合せず、バックアップ後に確認してください。"
+            }
+            if (legacyPackage != null) {
+                require(legacyPackage.isDirectory) {
+                    "旧形式の導入先にフォルダー以外の同名項目があります：$legacyRoot"
+                }
+                require(legacyRecord != null) {
+                    "旧形式の導入フォルダーはありますが、アプリの所有権記録がありません。手動ファイルを保護するため導入を停止しました。"
+                }
+                require(legacyPackageMatches(legacyPackage, legacyRoot, legacyRecord, filesToInstall)) {
+                    "旧形式の導入フォルダーと今回のパッケージ内容が完全一致しません。上書き・統合せず停止しました。必要なファイルをバックアップして確認してください。"
+                }
+            } else {
+                require(legacyRecord == null) {
+                    "旧形式の所有権記録はありますが、対応するフォルダーが見つかりません。二重導入を避けるため停止しました。"
+                }
+            }
+
+            val adoptedLegacyRoot = legacyPackage != null && legacyRecord != null
+            val effectivePackageName = if (adoptedLegacyRoot) legacyRoot else packageName
+            val existingPackage = if (adoptedLegacyRoot) legacyPackage else currentPackage
             require(existingPackage == null || existingPackage.isDirectory) {
-                "同名の導入先ファイルがあります：$packageName"
+                "同名の導入先ファイルがあります：$effectivePackageName"
             }
 
             val packageFolder = existingPackage
-                ?: pluginsFolder.createDirectory(packageName)
+                ?: pluginsFolder.createDirectory(effectivePackageName)
                 ?: error("FusionCoreのpluginsフォルダーにMOD用フォルダーを作成できません")
             val createdPackageFolder = existingPackage == null
             val createdFiles = mutableListOf<Pair<DocumentFile, String>>()
@@ -705,19 +734,25 @@ class FusionCoreIntegration(private val context: Context) {
                     }
                     newlyInstalledFiles++
                 }
-                if (createdFiles.isNotEmpty()) {
+                if (createdFiles.isNotEmpty() || adoptedLegacyRoot) {
                     val preparedByPath = filesToInstall.associateBy { it.relativePath }
-                    val managedFiles = createdFiles.map { (_, relativePath) ->
-                        val item = preparedByPath[relativePath]
-                            ?: error("導入記録に対応するZIPファイルがありません：$relativePath")
-                        FusionCoreManagedFile(
-                            relativePath = "$packageName/$relativePath",
-                            sha256 = item.sha256,
-                            sizeBytes = item.sizeBytes
-                        )
+                    val managedFiles = if (createdFiles.isNotEmpty()) {
+                        createdFiles.map { (_, relativePath) ->
+                            val item = preparedByPath[relativePath]
+                                ?: error("導入記録に対応するZIPファイルがありません：$relativePath")
+                            FusionCoreManagedFile(
+                                relativePath = "$effectivePackageName/$relativePath",
+                                sha256 = item.sha256,
+                                sizeBytes = item.sizeBytes
+                            )
+                        }
+                    } else {
+                        // The legacy registry already owns these verified files. Reuse its records
+                        // and refresh only the MOD snapshot; never claim extra user-added files.
+                        legacyRecord!!.files
                     }
                     persistManagedInstall(
-                        rootPath = packageName,
+                        rootPath = effectivePackageName,
                         displayName = file.displayName,
                         files = managedFiles,
                         modSnapshot = FusionCoreModSnapshot.fromMetadata(
@@ -752,7 +787,9 @@ class FusionCoreIntegration(private val context: Context) {
                 throw error
             }
 
-            if (newlyInstalledFiles == 0) {
+            if (newlyInstalledFiles == 0 && adoptedLegacyRoot) {
+                "旧形式で導入済みのMODを検証し、既存フォルダーのまま管理対象として引き継ぎました（DLL ${prepared.managedDllCount}件）"
+            } else if (newlyInstalledFiles == 0) {
                 "このMOD ZIPはすでに導入済みです（DLL ${prepared.managedDllCount}件）"
             } else {
                 "FusionCoreへMODパッケージを導入しました：DLL ${prepared.managedDllCount}件 / 新規ファイル ${newlyInstalledFiles}件"
@@ -1088,10 +1125,15 @@ class FusionCoreIntegration(private val context: Context) {
         declaredManagedDllNames: List<String> = emptyList()
     ): FusionCoreDeploymentPreflight {
         val candidateRoot = createPackageFolderName(file.displayName, expectedArchiveHash)
+        val legacyRoot = FusionCorePackageIdentity.legacyRootPath(file.displayName, expectedArchiveHash)
         val records = readManagedInstallRecords()
+        val matchingLegacyRecordExists = records.any {
+            it.rootPath == legacyRoot && it.displayName == file.displayName
+        }
         val coexistence = coexistenceFor(
             incoming = FusionCoreModSnapshot.fromMetadata(metadata, declaredManagedDllNames),
             skipRootPath = candidateRoot,
+            additionalSkipRootPaths = if (matchingLegacyRecordExists) setOf(legacyRoot) else emptySet(),
             records = records,
             installedGameVersion = installedGameVersion
         )
@@ -1108,10 +1150,13 @@ class FusionCoreIntegration(private val context: Context) {
     private fun coexistenceFor(
         incoming: FusionCoreModSnapshot,
         skipRootPath: String?,
+        additionalSkipRootPaths: Set<String> = emptySet(),
         records: List<FusionCoreManagedInstall> = readManagedInstallRecords(),
         installedGameVersion: String? = GameIntegration(context).checkInstalled().versionName
     ): CoexistenceContext {
-        val existing = records.filterNot { it.rootPath == skipRootPath }
+        val existing = records.filterNot {
+            it.rootPath == skipRootPath || it.rootPath in additionalSkipRootPaths
+        }
         val snapshots = mutableListOf<FusionCoreModSnapshot>()
         var uninspected = 0
         existing.forEach { record ->
@@ -1183,6 +1228,42 @@ class FusionCoreIntegration(private val context: Context) {
             if (containsPlugin && name !in managedRoots) count++
         }
         return count
+    }
+
+    /**
+     * A legacy package is eligible for in-place adoption only when the old ownership record
+     * exactly describes the staged archive payload and every recorded file still hashes
+     * correctly on disk. Extra, unrecorded files are deliberately left untouched.
+     */
+    private fun legacyPackageMatches(
+        packageFolder: DocumentFile,
+        legacyRoot: String,
+        record: FusionCoreManagedInstall,
+        expectedFiles: List<PreparedFusionPluginFile>
+    ): Boolean {
+        if (record.rootPath != legacyRoot || record.files.size != expectedFiles.size) return false
+        val expectedByPath = expectedFiles.associateBy { it.relativePath.lowercase(Locale.ROOT) }
+        if (expectedByPath.size != expectedFiles.size) return false
+        val recordedByPath = mutableMapOf<String, FusionCoreManagedFile>()
+        for (recorded in record.files) {
+            val prefix = "$legacyRoot/"
+            if (!recorded.relativePath.startsWith(prefix)) return false
+            val relative = recorded.relativePath.removePrefix(prefix)
+            if (recordedByPath.put(relative.lowercase(Locale.ROOT), recorded) != null) return false
+        }
+        if (recordedByPath.keys != expectedByPath.keys) return false
+
+        for ((key, expected) in expectedByPath) {
+            val recorded = recordedByPath[key] ?: return false
+            if (!recorded.sha256.equals(expected.sha256, ignoreCase = true) ||
+                recorded.sizeBytes != expected.sizeBytes
+            ) return false
+            val document = findDocument(packageFolder, expected.relativePath) ?: return false
+            if (!document.isFile) return false
+            val actualHash = runCatching { hashDocument(document.uri) }.getOrNull() ?: return false
+            if (!actualHash.equals(expected.sha256, ignoreCase = true)) return false
+        }
+        return true
     }
 
     private fun readManagedInstallRecords(): List<FusionCoreManagedInstall> {
