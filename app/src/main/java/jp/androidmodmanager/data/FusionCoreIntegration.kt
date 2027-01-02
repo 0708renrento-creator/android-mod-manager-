@@ -263,7 +263,8 @@ class FusionCoreIntegration(private val context: Context) {
                                             metadataParsed = parsed,
                                             typeReferences = evidence.typeReferences,
                                             memberReferences = evidence.memberReferences,
-                                            typeDefinitions = evidence.typeDefinitions
+                                            typeDefinitions = evidence.typeDefinitions,
+                                            apiSurfaceComplete = evidence.apiSurfaceComplete
                                         )
                                     } else if (parsed) {
                                         runtimeAssemblies += FusionCoreAssemblyIdentity(
@@ -271,7 +272,8 @@ class FusionCoreIntegration(private val context: Context) {
                                             version = evidence.assemblyVersion!!,
                                             relativePath = relativePath,
                                             isPlugin = false,
-                                            typeDefinitions = evidence.typeDefinitions
+                                            typeDefinitions = evidence.typeDefinitions,
+                                            apiSurfaceComplete = evidence.apiSurfaceComplete
                                         )
                                     }
                                     if (!parsed) {
