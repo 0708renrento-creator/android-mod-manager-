@@ -69,7 +69,7 @@ class FusionCoreRuntimeStoragePreflightTest {
 
     @Test
     fun requiresLargerPrivateReserveBeforeFirstRuntimeExtraction() {
-        val required = FusionCoreRuntimeStorageAnalyzer.FIRST_LAUNCH_APP_HEADROOM_BYTES
+        val required = FusionCoreRuntimeStorageAnalyzer.MIN_APP_HEADROOM_BYTES
         val report = FusionCoreRuntimeStorageAnalyzer.analyze(
             evidence(appAvailableBytes = required - 1L)
         )
@@ -85,7 +85,7 @@ class FusionCoreRuntimeStoragePreflightTest {
         val externalRequired =
             FusionCoreRuntimeStorageAnalyzer.MIN_EXTERNAL_HEADROOM_BYTES
         val appRequired =
-            FusionCoreRuntimeStorageAnalyzer.FIRST_LAUNCH_APP_HEADROOM_BYTES
+            FusionCoreRuntimeStorageAnalyzer.MIN_APP_HEADROOM_BYTES
         val report = FusionCoreRuntimeStorageAnalyzer.analyze(
             evidence(
                 assetBytesToCopy = 0L,
@@ -101,7 +101,7 @@ class FusionCoreRuntimeStoragePreflightTest {
 
     @Test
     fun keepsFullPrivateReserveEvenWhenRuntimeFilesMayAlreadyExist() {
-        val required = FusionCoreRuntimeStorageAnalyzer.FIRST_LAUNCH_APP_HEADROOM_BYTES
+        val required = FusionCoreRuntimeStorageAnalyzer.MIN_APP_HEADROOM_BYTES
         val report = FusionCoreRuntimeStorageAnalyzer.analyze(
             evidence(appAvailableBytes = required)
         )
