@@ -49,7 +49,8 @@ data class AssemblyTypeDefinitionEvidence(
     val baseTypeFullName: String? = null,
     val baseTypeAssemblyName: String? = null,
     val isAbstract: Boolean = false,
-    val isInterface: Boolean = false
+    val isInterface: Boolean = false,
+    val baseTypeIsUnknown: Boolean = false
 )
 
 data class ManagedAssemblyMetadataEvidence(
@@ -711,6 +712,7 @@ object ManagedAssemblyMetadataInspector {
             val firstField: Int,
             val firstMethod: Int,
             val extendsCodedIndex: Int,
+            val baseTypeIsUnknown: Boolean,
             val isAbstract: Boolean,
             val isInterface: Boolean
         )
@@ -732,6 +734,7 @@ object ManagedAssemblyMetadataInspector {
                 firstField = firstField ?: 0,
                 firstMethod = firstMethod ?: 0,
                 extendsCodedIndex = extends,
+                baseTypeIsUnknown = extends != 0 && (extends and 0x3) !in setOf(0, 1),
                 isAbstract = (flags and 0x80) != 0,
                 isInterface = (flags and 0x20) != 0
             )
@@ -821,7 +824,8 @@ object ManagedAssemblyMetadataInspector {
                         baseTypeFullName = base?.first,
                         baseTypeAssemblyName = base?.second,
                         isAbstract = type.isAbstract,
-                        isInterface = type.isInterface
+                        isInterface = type.isInterface,
+                        baseTypeIsUnknown = type.baseTypeIsUnknown
                     )
                 )
             }
