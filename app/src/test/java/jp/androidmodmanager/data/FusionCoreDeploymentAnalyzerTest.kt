@@ -6,7 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FusionCoreDeploymentAnalyzerTest {
-    private fun file(id: String = "package", displayName: String = "Example.zip") = ImportedFile(
+    private fun file(
+        id: String = "package",
+        displayName: String = "Example.zip",
+        fileType: String = "ZIP"
+    ) = ImportedFile(
         id = id,
         displayName = displayName,
         storedPath = "/not-used",
@@ -14,7 +18,7 @@ class FusionCoreDeploymentAnalyzerTest {
         sizeBytes = 100,
         sha256 = "a".repeat(64),
         importedAt = 1,
-        fileType = "ZIP"
+        fileType = fileType
     )
 
     private fun metadata(
@@ -22,11 +26,12 @@ class FusionCoreDeploymentAnalyzerTest {
         gameVersion: String? = "2026.1",
         loader: String? = "BepInEx",
         managedAssembly: Boolean? = true,
-        components: String = "Managed DLL: Example.dll"
+        components: String = "Managed DLL: Example.dll",
+        detectedFormat: String = "ZIP archive"
     ) = ModMetadata(
         fileId = id,
         analyzedAt = 1,
-        detectedFormat = "ZIP archive",
+        detectedFormat = detectedFormat,
         modName = "Example",
         version = "1.0.0",
         author = "Test",
@@ -40,6 +45,38 @@ class FusionCoreDeploymentAnalyzerTest {
         modId = "example",
         dependenciesJson = "[]"
     )
+
+    @Test
+    fun validatedAumodCanPassPreflightButIsNeverDeclaredRuntimeCompatible() {
+        val report = FusionCoreDeploymentAnalyzer.assess(
+            file(displayName = "Example.aumod", fileType = "AUMOD"),
+            metadata(
+                loader = "BepInEx Fusion",
+                detectedFormat = "AUMOD Android MOD package",
+                components = "AUMOD format: v1 verified\nAUMOD entry assembly: payload/Example.dll"
+            ),
+            "2026.1"
+        )
+
+        assertFalse(report.blocksInstallation)
+        assertEquals(CompatibilityState.UNKNOWN, report.state)
+        assertTrue(report.issues.any { it.title == "実機での動作・承認状態は未確認" })
+    }
+
+    @Test
+    fun aumodDeclaredForDifferentLoaderIsBlocked() {
+        val report = FusionCoreDeploymentAnalyzer.assess(
+            file(displayName = "Example.aumod", fileType = "AUMOD"),
+            metadata(
+                loader = "MelonLoader",
+                detectedFormat = "AUMOD Android MOD package"
+            ),
+            "2026.1"
+        )
+
+        assertTrue(report.blocksInstallation)
+        assertTrue(report.issues.any { it.title == "別ローダー向けMOD" })
+    }
 
     @Test
     fun blocksExplicitGameVersionMismatch() {
