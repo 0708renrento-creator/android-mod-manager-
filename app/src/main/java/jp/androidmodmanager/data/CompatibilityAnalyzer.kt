@@ -617,9 +617,10 @@ object CompatibilityAnalyzer {
 
     private const val MAX_DEPENDENCIES = 500
     private const val DECLARED_CONFLICT_PREFIX = "Declared conflict: "
-    private val SUPPORTED_TYPES = setOf("DLL", "ZIP", "APK", "JSON", "XML", "ARCHIVE")
+    private val SUPPORTED_TYPES = setOf("DLL", "ZIP", "AUMOD", "APK", "JSON", "XML", "ARCHIVE")
+    // AUMOD manifests contain dependency declarations and can be selected as profile modules.
     // Never recommend Windows DLLs as Android dependency packages.
-    private val DEPENDENCY_TYPES = setOf("ZIP", "APK", "JSON", "XML", "ARCHIVE")
+    private val DEPENDENCY_TYPES = setOf("ZIP", "AUMOD", "APK", "JSON", "XML", "ARCHIVE")
     private val VERSION_PATTERN =
         Regex("^([0-9]+(?:\\.[0-9]+)*)(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?$")
     private val COMPARATOR_PATTERN = Regex("^(>=|<=|>|<|=)?(.+)$")
