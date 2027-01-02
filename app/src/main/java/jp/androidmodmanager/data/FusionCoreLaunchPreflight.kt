@@ -30,7 +30,7 @@ data class FusionCoreLaunchPreflightReport(
     val canOpenFusionCore: Boolean,
     val isGameLaunchCandidate: Boolean,
     val launchRouteSummary: String,
-    val directBootstrapAvailable: Boolean
+    val bootstrapActivityExported: Boolean?
 )
 
 internal data class GameIl2CppAbiScanResult(
@@ -164,7 +164,7 @@ object FusionCoreLaunchPreflightAnalyzer {
         val details = "FusionCore公開Androidビルドの " + REQUIRED_ABI +
             " 条件と端末・Among Us APK内のIL2CPP構成を照合しました。検出したIL2CPP ABI：" +
             e.gameIl2CppAbis.sorted().joinToString().ifBlank { "不明" } + "。" +
-            if (candidate) " 静的条件上はFusionCore経由の起動候補です。" else " この結果だけでは起動可否を確定できません。" + " " + routeSummary
+            (if (candidate) " 静的条件上はFusionCore経由の起動候補です。" else " この結果だけでは起動可否を確定できません。") + " " + routeSummary
 
         return FusionCoreLaunchPreflightReport(
             level = level,
@@ -176,7 +176,7 @@ object FusionCoreLaunchPreflightAnalyzer {
             canOpenFusionCore = e.fusionCoreInstalled && e.fusionCoreLauncherAvailable && e.selectorActivityExported == true,
             isGameLaunchCandidate = candidate && e.selectorActivityExported == true,
             launchRouteSummary = routeSummary,
-            directBootstrapAvailable = e.bootstrapActivityExported == true
+            bootstrapActivityExported = e.bootstrapActivityExported
         )
     }
 }
