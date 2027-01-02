@@ -48,31 +48,66 @@ class ModAnalyzer(private val context: Context) {
                 ?.forEach { components += "Declared conflict: " + it.take(MAX_FIELD_LENGTH) }
         }
 
+        var assemblyEvidenceChars = 0
+        var assemblyEvidenceLimitReported = false
+
+        fun addBoundedAssemblyEvidence(value: String) {
+            if (assemblyEvidenceChars >= MAX_ASSEMBLY_EVIDENCE_CHARS) {
+                if (!assemblyEvidenceLimitReported) {
+                    warnings += "Assembly情報の保存量が安全上限に達したため、残りの文字列証拠を省略しました。"
+                    assemblyEvidenceLimitReported = true
+                }
+                return
+            }
+            val bounded = value.take(MAX_ASSEMBLY_EVIDENCE_CHARS - assemblyEvidenceChars)
+            if (bounded.isNotBlank() && components.add(bounded)) {
+                assemblyEvidenceChars += bounded.length
+            }
+            if (bounded.length < value.length && !assemblyEvidenceLimitReported) {
+                warnings += "Assembly情報の保存量が安全上限に達したため、残りの文字列証拠を省略しました。"
+                assemblyEvidenceLimitReported = true
+            }
+        }
+
         fun absorbAssemblyEvidence(bytes: ByteArray) {
             val evidence = ManagedAssemblyMetadataInspector.inspect(bytes)
             if (evidence.metadataParsed) {
-                components += "Assembly metadata: ECMA-335 metadata parsed"
+                addBoundedAssemblyEvidence("Assembly metadata: ECMA-335 metadata parsed")
                 if (!evidence.assemblyName.isNullOrBlank()) {
-                    components += "Assembly identity: ${evidence.assemblyName}, Version=${evidence.assemblyVersion ?: "unknown"}"
+                    addBoundedAssemblyEvidence(
+                        "Assembly identity: " + evidence.assemblyName.take(128) +
+                            ", Version=" + (evidence.assemblyVersion ?: "unknown").take(64)
+                    )
                 }
-                evidence.targetFrameworkMonikers.forEach {
-                    components += "Assembly target framework: $it"
+                evidence.targetFrameworkMonikers.take(6).forEach {
+                    addBoundedAssemblyEvidence("Assembly target framework: " + it.take(160))
                 }
-                evidence.assemblyReferences.forEach { reference ->
-                    val token = reference.publicKeyOrToken?.let { ", PublicKeyOrToken=$it" }.orEmpty()
-                    components += "Assembly reference: ${reference.name}, Version=${reference.version}, " +
-                        "Culture=${reference.culture}$token"
+                evidence.assemblyReferences.take(MAX_ASSEMBLY_REFERENCES_TO_SAVE).forEach { reference ->
+                    val token = reference.publicKeyOrToken?.take(20)
+                        ?.let { ", PublicKeyOrToken=" + it }.orEmpty()
+                    addBoundedAssemblyEvidence(
+                        "Assembly reference: " + reference.name.take(128) +
+                            ", Version=" + reference.version.take(64) +
+                            ", Culture=" + reference.culture.take(64) + token
+                    )
                 }
-                evidence.diagnostics.forEach { components += "Assembly metadata note: $it" }
+                if (evidence.assemblyReferences.size > MAX_ASSEMBLY_REFERENCES_TO_SAVE) {
+                    warnings += "AssemblyRef一覧は安全上限により一部省略しました。"
+                }
+                evidence.diagnostics.take(12).forEach {
+                    addBoundedAssemblyEvidence("Assembly metadata note: " + it.take(300))
+                }
             } else {
-                components += "Assembly metadata: string-only fallback"
-                evidence.targetFrameworkMonikers.forEach {
-                    components += "Assembly target framework string evidence: $it"
+                addBoundedAssemblyEvidence("Assembly metadata: string-only fallback")
+                evidence.targetFrameworkMonikers.take(6).forEach {
+                    addBoundedAssemblyEvidence("Assembly target framework string evidence: " + it.take(160))
                 }
-                evidence.referencedAssemblyNames.forEach {
-                    components += "Assembly reference string evidence: $it"
+                evidence.referencedAssemblyNames.take(32).forEach {
+                    addBoundedAssemblyEvidence("Assembly reference string evidence: " + it.take(128))
                 }
-                evidence.diagnostics.forEach { warnings += it }
+                evidence.diagnostics.take(12).forEach {
+                    warnings += it.take(300)
+                }
             }
         }
 
@@ -261,6 +296,46 @@ class ModAnalyzer(private val context: Context) {
                 if (scanLimitReached) warnings += "安全のため、ZIPの展開解析量を64MBで打ち切りました。"
                 if (oversizedManifest) warnings += "512KBを超えるマニフェスト候補を検出したため、解析を打ち切りました。"
                 if (manifestPath == null) warnings += "対応するMODマニフェストは見つかりませんでした。ファイル内の検出情報のみ表示しています。"
+            }
+            "AUMOD" -> {
+                format = "AUMOD Android MOD package"
+                try {
+                    val inspection = AumodPackageInspector.inspect(file)
+                    val manifest = inspection.manifest
+                    manifestPath = AumodPackageInspector.MANIFEST_NAME
+                    modName = manifest.name
+                    version = manifest.version
+                    author = manifest.author
+                    gameVersion = manifest.gameVersion
+                    loader = manifest.runtime + " API " + manifest.runtimeApi
+                    modId = manifest.modId
+                    architecture = manifest.abis.joinToString(",")
+                    managedAssembly = true
+                    dependenciesJson = JSONArray().apply {
+                        manifest.dependencies.forEach { dependency ->
+                            put(
+                                JSONObject()
+                                    .put("name", dependency.id)
+                                    .put("version", dependency.versionRange)
+                                    .put("optional", dependency.optional)
+                            )
+                        }
+                    }.toString()
+                    manifest.conflicts.forEach {
+                        components += "Declared conflict: " + it
+                    }
+                    components += "AUMOD format: v" + AumodPackageInspector.FORMAT_VERSION + " verified"
+                    components += "AUMOD runtime target: " + manifest.runtime + " / API " + manifest.runtimeApi
+                    components += "AUMOD entry assembly: " + manifest.entryAssembly
+                    components += "AUMOD verified payload files: " + inspection.verifiedFileCount
+                    components += "AUMOD archive SHA-256: " + inspection.archiveSha256
+                    manifest.files.take(32).forEach { declaration ->
+                        components += "AUMOD " + declaration.role + ": " + declaration.path
+                    }
+                    warnings += "AUMODの形式・対象・全ペイロードのSHA-256・managed DLLヘッダーを検証しました。ただし独自ゲーム内ローダーはまだ未実装のため、この段階ではゲームへの導入・起動は行いません。"
+                } catch (error: Exception) {
+                    warnings += "AUMOD検証に失敗しました：" + (error.message ?: "不明なエラー")
+                }
             }
             "ARCHIVE" -> {
                 format = "Unsupported archive"
@@ -566,6 +641,8 @@ class ModAnalyzer(private val context: Context) {
 
     companion object {
         private const val MAX_PE_BYTES = 2 * 1024 * 1024
+        private const val MAX_ASSEMBLY_EVIDENCE_CHARS = 32 * 1024
+        private const val MAX_ASSEMBLY_REFERENCES_TO_SAVE = 64
         private const val MAX_DLLS_TO_INSPECT = 16
         private const val MAX_SOURCE_FILES = 120
         private const val MAX_CSHARP_SOURCE_BYTES = 96 * 1024

@@ -1,0 +1,100 @@
+# AUMOD Android MOD Package v1
+
+Phase 26 introduces the first version of the Android MOD Manager's own package container. This is a package-format and validation milestone only; it is not yet a game-process loader.
+
+## Goals
+
+- A mobile MOD has an explicit Android target instead of being inferred from a ZIP filename.
+- The package declares the exact Among Us Android package, supported runtime API, ABI, game version, entry assembly, dependencies and conflicts.
+- Every payload is enumerated and protected by a SHA-256 declaration.
+- The manager rejects path traversal, ambiguous paths, unlisted files, duplicate entries, unsupported native payloads and malformed managed assemblies before any future deployment step.
+
+## Container
+
+An .aumod file is a ZIP container containing exactly one manifest at its root:
+
+- aumod.json
+- the files declared in files
+
+The manifest itself is not included in the files hash list. Every other file in the archive must appear exactly once in files. Directory entries may be present, but must not contain data.
+
+## Manifest example
+
+The digest below is illustrative; package builders must put the actual SHA-256 of each payload file.
+
+~~~json
+{
+  "format": "AUMOD",
+  "formatVersion": 1,
+  "mod": {
+    "id": "com.example.samplemod",
+    "name": "Sample Mobile Mod",
+    "version": "1.0.0",
+    "author": "Example Author"
+  },
+  "target": {
+    "platform": "android",
+    "gamePackage": "com.innersloth.spacemafia",
+    "runtime": "android-mod-manager",
+    "runtimeApi": "1.0",
+    "gameVersion": "2026.12.1",
+    "abi": ["arm64-v8a"]
+  },
+  "entryAssembly": "payload/SampleMod.dll",
+  "dependencies": [
+    {
+      "id": "com.example.shared",
+      "versionRange": "1.*",
+      "optional": false
+    }
+  ],
+  "conflicts": ["com.example.conflicting"],
+  "files": [
+    {
+      "path": "payload/SampleMod.dll",
+      "sha256": "replace-with-64-hex-character-sha256",
+      "role": "entrypoint"
+    },
+    {
+      "path": "assets/roles.bundle",
+      "sha256": "replace-with-64-hex-character-sha256",
+      "role": "asset"
+    }
+  ]
+}
+~~~
+
+## v1 constraints
+
+- format must be AUMOD and formatVersion must be 1.
+- target.platform must be android.
+- target.gamePackage must be com.innersloth.spacemafia.
+- target.runtime must be android-mod-manager and runtimeApi must be 1.0.
+- v1 package validation currently accepts arm64-v8a only.
+- The target game version must be explicit; wildcard values are not accepted.
+- Exactly one file must use the entrypoint role. It must match entryAssembly and be a managed PE/CLR DLL.
+- Other managed assemblies use managed-library. Non-code payloads use asset or config.
+- Native .so libraries, Windows executables, APK/DEX/JAR payloads and DLLs mislabelled as assets/config are rejected.
+- Payload count is capped at 128; managed assemblies at 16; archive entries at 256; one payload file at 128 MiB; total expanded payload at 256 MiB; manifest at 256 KiB; archive at 512 MiB.
+- IDs are stable lowercase identifiers. Dependency IDs and conflict IDs must be unique.
+
+## Safety and compatibility boundary
+
+The Phase 26 validator reads ZIP entries, hashes and PE/CLR headers without extracting files or executing code. A valid report means only that the package structure, target declaration, managed entrypoint header and declared payload hashes are internally consistent.
+
+It does not prove that:
+- a custom Android MOD runtime is present or operational;
+- the DLL was compiled against the installed Among Us IL2CPP bindings;
+- required Unity, BepInEx, Harmony or Il2CppInterop APIs exist;
+- the MOD loads in the game process;
+- gameplay features work or are safe in a live match.
+
+The custom game-process runtime and its integration with the game launcher are later milestones. Phase 26 does not install AUMOD content into FusionCore or claim independent launch support. Existing ZIP/DLL/FusionCore workflows remain separate and unchanged.
+
+## Next runtime milestones
+
+1. Build the Android game-process runtime from an auditable FusionCore fork or a compatible runtime implementation.
+2. Expose a versioned package API and runtime handshake; reject packages built for another runtime API.
+3. Stage AUMOD payloads atomically, verify hashes again at install time, and maintain rollback/ownership records.
+4. Launch the game through the owned runtime path and collect loader logs.
+5. Validate a minimal sample MOD on a physical Android device before declaring AUMOD v1 runtime support.

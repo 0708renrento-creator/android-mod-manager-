@@ -332,6 +332,45 @@ class FusionCoreAssemblyCompatibilityAnalyzerTest {
         assertTrue(report.apiFindings.isEmpty())
     }
 
+    @Test
+    fun dependencyFindingCollectionStopsAtLimitAndMarksReportTruncated() {
+        val references = (1..2_500).map { index ->
+            reference("MissingDependency" + index, "1.0.0.0")
+        }
+        val plugins = listOf(plugin(
+            "plugins/ManyReferences/ManyReferences.dll",
+            refs = references
+        ))
+
+        val report = analyze(emptyList(), plugins)
+
+        assertEquals(2_000, report.findings.size)
+        assertTrue(report.scanTruncated)
+    }
+
+    @Test
+    fun apiFindingCollectionStopsAtLimitAndMarksReportTruncated() {
+        val runtime = listOf(identity(
+            "BepInEx.Unity.IL2CPP",
+            "6.0.0.0",
+            "core/BepInEx.Unity.IL2CPP.dll",
+            types = listOf(type("BepInEx.Api"))
+        ))
+        val members = (1..2_500).map { index ->
+            member("BepInEx.Api", "BepInEx.Unity.IL2CPP", "MissingMethod" + index)
+        }
+        val plugins = listOf(plugin(
+            "plugins/ManyReferences/ManyReferences.dll",
+            refs = emptyList(),
+            members = members
+        ))
+
+        val report = analyze(runtime, plugins)
+
+        assertEquals(2_000, report.apiFindings.size)
+        assertTrue(report.scanTruncated)
+    }
+
     private fun analyze(
         runtime: List<FusionCoreAssemblyIdentity>,
         plugins: List<FusionCorePluginAssembly>

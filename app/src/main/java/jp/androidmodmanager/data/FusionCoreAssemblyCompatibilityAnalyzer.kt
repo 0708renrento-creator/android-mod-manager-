@@ -109,6 +109,7 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
 
         pluginAssemblies.filter { it.metadataParsed }.forEach { plugin ->
             plugin.references.forEach referenceLoop@{ reference ->
+                if (findings.size >= MAX_FINDINGS) return@referenceLoop
                 if (isFrameworkReference(reference.name)) return@referenceLoop
                 referencesChecked++
                 val matching = byName[normalize(reference.name)]
@@ -178,6 +179,7 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
 
         pluginAssemblies.filter { it.metadataParsed }.forEach { plugin ->
             plugin.typeReferences.forEach typeLoop@{ reference ->
+                if (apiFindings.size >= MAX_API_FINDINGS) return@typeLoop
                 val targetAssembly = reference.assemblyName ?: return@typeLoop
                 if (isFrameworkReference(targetAssembly)) return@typeLoop
                 if (normalize(targetAssembly) !in scannedAssemblyNames) return@typeLoop
@@ -206,6 +208,7 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
             }
 
             plugin.memberReferences.forEach memberLoop@{ member ->
+                if (apiFindings.size >= MAX_API_FINDINGS) return@memberLoop
                 val targetAssembly = member.assemblyName ?: return@memberLoop
                 if (isFrameworkReference(targetAssembly)) return@memberLoop
                 if (normalize(targetAssembly) !in scannedAssemblyNames) return@memberLoop
@@ -315,6 +318,8 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
             }
         }
 
+        val resultTruncated = scanTruncated || findings.size >= MAX_FINDINGS || apiFindings.size >= MAX_API_FINDINGS
+
         val distinctApiFindings = apiFindings.distinctBy {
             listOf(
                 it.pluginFile,
@@ -341,7 +346,7 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
             dependencyFindings = distinctFindings,
             apiFindings = distinctApiFindings,
             uninspectedFiles = uninspectedFiles,
-            scanTruncated = scanTruncated
+            scanTruncated = resultTruncated
         )
 
         val parsedRuntime = runtimeAssemblies.size
@@ -366,7 +371,7 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
                 "FusionCoreのDLLを確認できませんでした"
             parsedPlugins == 0 ->
                 "MOD DLLのAssemblyメタデータを読み取れませんでした"
-            distinctFindings.isEmpty() && distinctApiFindings.isEmpty() && unparsedPlugins == 0 && !scanTruncated ->
+            distinctFindings.isEmpty() && distinctApiFindings.isEmpty() && unparsedPlugins == 0 && !resultTruncated ->
                 "読み取れた依存参照・API参照に不一致は見つかりませんでした"
             else -> "依存DLLまたはAPI参照に確認候補があります"
         }
@@ -390,7 +395,7 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
             if (missingMembers > 0) append(" メソッド・フィールドが見つからない候補 ").append(missingMembers).append("件。")
             if (unparsedPlugins > 0) append(" メタデータ未解析のMOD DLL ").append(unparsedPlugins).append("件。")
             if (uninspectedFiles.isNotEmpty()) append(" 読み取り不能・範囲外ファイル ").append(uninspectedFiles.size).append("件。")
-            if (scanTruncated) append(" 安全上限により走査を一部省略しました。")
+            if (resultTruncated) append(" 安全上限により走査または診断結果を一部省略しました。")
             append(" この結果は指定フォルダー内の静的照合で、実機ロード成功の証明ではありません。")
         }
 
@@ -406,7 +411,7 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
             apiFindings = distinctApiFindings,
             uninspectedFiles = uninspectedFiles.distinct().take(MAX_UNINSPECTED_FILES),
             searchedFolders = searchedFolders.distinct().take(MAX_SEARCHED_FOLDERS),
-            scanTruncated = scanTruncated,
+            scanTruncated = resultTruncated,
             scannedAt = scannedAt,
             snrReadiness = snrReadiness
         )

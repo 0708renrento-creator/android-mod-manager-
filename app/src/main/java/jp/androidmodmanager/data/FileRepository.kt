@@ -534,6 +534,7 @@ class FileRepository(
 
     private fun classifyFile(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
         "zip" -> "ZIP"
+        "aumod" -> "AUMOD"
         "apk" -> "APK"
         "dll" -> "DLL"
         "json" -> "JSON"

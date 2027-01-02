@@ -317,3 +317,19 @@ FusionCore's inspected source identifies a `.NET 10.0` CoreCLR runtime and the c
 **Conclusion:** Android-specific SNR source exists, but that does not prove that a particular SNR release DLL can load on FusionCore. The `.NET 6.0` target alone is not a reason to declare it incompatible with a `.NET 10.0` runtime. Actual compatibility depends on the exact BepInEx / IL2CPP / Unity API references and runtime binding. Phase 25 adds the checks to compare those references against the selected device's actual FusionCore folders; only a device launch, BepInEx Chainloader log and in-game test can confirm operation.
 
 Full notes: [docs/Phase25_SNR_FusionCore_Analysis_JA.md](docs/Phase25_SNR_FusionCore_Analysis_JA.md).
+
+
+## Phase 26 — AUMOD mobile package foundation
+
+- Adds the .aumod extension as a distinct imported file type.
+- Defines AUMOD v1 as a ZIP container with a root aumod.json manifest, an Android/Among Us target, the Android MOD Manager runtime API declaration, ABI, exact game version, entry assembly, dependencies, conflicts, file roles, and per-payload SHA-256 values.
+- Adds a bounded read-only validator. It rejects path traversal, absolute paths, case-insensitive duplicate entries, missing or unlisted files, hash mismatches, unsupported ABI/runtime/game targets, oversized entries, native libraries, Windows executables, and malformed managed DLL headers.
+- The AUMOD analyzer reports a verified package structure separately from runtime status. It explicitly warns that the custom game-process loader is not yet implemented; AUMOD v1 is not installed or executed in Phase 26.
+- Adds regression tests for valid packages and the main malformed/tampered/unsupported cases.
+- Bounds Assembly evidence persisted from imported packages and stops FusionCore API/dependency finding collection at the configured limits to avoid unbounded retained diagnostics.
+- Debug build uses jp.androidmodmanager.phase26 and 0.26.0-phase26, keeping prior installed phase builds side by side.
+- No Room schema migration, no existing file format rewrite, no existing MOD install/uninstall behavior change.
+
+Specification: [docs/AUMOD_FORMAT_V1.md](docs/AUMOD_FORMAT_V1.md).
+
+**Phase 26 boundary:** a valid AUMOD report confirms the package's declared metadata and payload integrity only. The custom game-process runtime, AUMOD installation, independent game launch, FusionCore fork integration, and physical-device gameplay test remain future work.
