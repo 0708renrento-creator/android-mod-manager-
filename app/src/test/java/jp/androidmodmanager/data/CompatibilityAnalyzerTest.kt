@@ -167,6 +167,34 @@ class CompatibilityAnalyzerTest {
         assertTrue(report.issues.any { it.evidence == "shared-lib.ZIP" })
     }
 
+    @Test fun verifiedAumodCanSatisfyAnotherProfilesDependency() {
+        val report = CompatibilityAnalyzer.assessProfile(
+            files = listOf(file("main-mod", "ZIP"), file("shared-core", "AUMOD")),
+            analyses = listOf(
+                metadata(
+                    "main-mod",
+                    name = "Main MOD",
+                    loader = "BepInEx Fusion",
+                    dependencies = """[{"name":"shared-core","version":">=1.0.0"}]""",
+                    format = "ZIP archive"
+                ),
+                metadata(
+                    "shared-core",
+                    name = "Shared Core",
+                    loader = "BepInEx Fusion",
+                    format = "AUMOD Android MOD package",
+                    managed = true,
+                    components = "AUMOD format: v1 verified"
+                )
+            ),
+            selectedFileIds = setOf("main-mod"),
+            installedGameVersion = "2026.1"
+        )
+
+        assertTrue(report.issues.any { it.title == "依存MODをプロファイルに追加できます" })
+        assertTrue(report.issues.any { it.evidence == "shared-core.AUMOD" })
+    }
+
     @Test fun explicitGameVersionMismatchBlocksProfile() {
         val report = CompatibilityAnalyzer.assessProfile(
             listOf(file("a")), listOf(metadata("a", game = "2025.9")), setOf("a"), "2026.1"
