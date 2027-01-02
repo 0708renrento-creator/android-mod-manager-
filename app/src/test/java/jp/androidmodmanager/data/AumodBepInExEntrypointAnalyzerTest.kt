@@ -65,6 +65,52 @@ class AumodBepInExEntrypointAnalyzerTest {
     }
 
     @Test
+    fun rejectsInvalidBepInPluginGuidAndVersion() {
+        val validPlugin = type(
+            "Plugin",
+            "BepInEx.Unity.IL2CPP.BasePlugin",
+            "BepInEx.Unity.IL2CPP"
+        )
+        val invalidGuid = metadata("SampleMod", validPlugin, listOf("Plugin")).copy(
+            bepInPluginAttributes = listOf(
+                BepInPluginAttributeEvidence("Plugin", "bad guid", "Sample Plugin", "1.0.0", true)
+            )
+        )
+        assertEquals(
+            AumodEntrypointStatus.BEPINPLUGIN_METADATA_INVALID,
+            AumodBepInExEntrypointAnalyzer.analyzeMetadata(invalidGuid).status
+        )
+
+        val invalidVersion = metadata("SampleMod", validPlugin, listOf("Plugin")).copy(
+            bepInPluginAttributes = listOf(
+                BepInPluginAttributeEvidence("Plugin", "sample.plugin", "Sample Plugin", "not-a-version", true)
+            )
+        )
+        assertEquals(
+            AumodEntrypointStatus.BEPINPLUGIN_METADATA_INVALID,
+            AumodBepInExEntrypointAnalyzer.analyzeMetadata(invalidVersion).status
+        )
+    }
+
+    @Test
+    fun treatsUndecodableBepInPluginConstructorArgumentsAsUnknown() {
+        val validPlugin = type(
+            "Plugin",
+            "BepInEx.Unity.IL2CPP.BasePlugin",
+            "BepInEx.Unity.IL2CPP"
+        )
+        val unknown = metadata("SampleMod", validPlugin, listOf("Plugin")).copy(
+            bepInPluginAttributes = listOf(
+                BepInPluginAttributeEvidence("Plugin", null, null, null, false)
+            )
+        )
+        assertEquals(
+            AumodEntrypointStatus.BEPINPLUGIN_METADATA_UNKNOWN,
+            AumodBepInExEntrypointAnalyzer.analyzeMetadata(unknown).status
+        )
+    }
+
+    @Test
     fun rejectsPluginWithoutPublicParameterlessConstructor() {
         val plugin = type(
             "Plugin",
@@ -173,7 +219,16 @@ class AumodBepInExEntrypointAnalyzerTest {
         typeDefinitions = types,
         apiSurfaceComplete = complete,
         pinvokeMethodCount = 0,
-        bepInPluginAttributedTypeNames = attributed
+        bepInPluginAttributedTypeNames = attributed,
+        bepInPluginAttributes = attributed.map { typeName ->
+            BepInPluginAttributeEvidence(
+                typeFullName = typeName,
+                guid = "sample.plugin",
+                name = "Sample Plugin",
+                version = "1.0.0",
+                argumentsDecoded = true
+            )
+        }
     )
 
     private fun type(
