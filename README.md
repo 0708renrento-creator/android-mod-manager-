@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 32
+# Among Us MOD Manager (Android) — Phase 33
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -401,3 +401,16 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 - Debug build uses jp.androidmodmanager.phase32 and 0.32.0-phase32; earlier phase installations remain side by side.
 
 **Phase 32 boundary:** a successful Activity start request is not runtime startup. A post-request log timestamp plus the Chainloader completion line is stronger loader evidence, but does not prove that an AUMOD entry assembly was accepted or that its features work in-game. Physical-device tests are still required for Bootstrap, IL2CPP, CoreCLR, BepInEx, AUMOD loading, and gameplay.
+
+
+### Phase 33 — actual game Activity handoff evidence
+
+- Adds a bounded, app-private, cross-process event journal shared by the manager process and embedded `:fusion_runtime` process. Each run uses a fresh random session ID; records include only event timestamps, process IDs, event names and Activity class names.
+- The manager records the launch request and whether Android accepted the Bootstrap Activity start request. The isolated FusionCore process records Bootstrap Activity creation/resume and fallback Stub Activity activation.
+- Adds lifecycle records inside the pinned FusionCore Instrumentation override for game Activity instantiation, preparation, creation, resume and destruction. These records are emitted by the actual hook because FusionCore deliberately replaces the Activity's Application reference with the game's Application; callbacks registered only on the manager Application would miss game Activity lifecycle.
+- The diagnostics now distinguish: no request, launch preflight failure, Bootstrap process not reached, fallback Stub reached, game Activity not resumed, game Activity resumed, stale/missing BepInEx log, Chainloader not completed, and Chainloader completed.
+- The event journal is reset only at the beginning of a new launch attempt, uses inter-process file locks, and is capped when read. It does not collect user messages, account data, or game content.
+- Adds regression tests for malformed event lines, session separation, Stub fallback, game Activity lifecycle and correlation with the BepInEx log.
+- Debug package uses `jp.androidmodmanager.phase33` and `0.33.0-phase33`; previous installations remain side by side. No Room schema change.
+
+**Phase 33 boundary:** a resumed game Activity proves that FusionCore reached the game's Android Activity lifecycle, not that Unity rendered successfully. A post-launch BepInEx Chainloader completion marker is stronger loader evidence, but it still does not prove that a specific MOD assembly was accepted or that its features work. Among Us Unity rendering, CoreCLR, IL2CPP, BepInEx plugin discovery and actual in-game behavior still require a physical-device run and the resulting logs.
