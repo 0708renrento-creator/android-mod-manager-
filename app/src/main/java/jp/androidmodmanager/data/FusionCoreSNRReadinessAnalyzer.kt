@@ -75,6 +75,8 @@ object FusionCoreSNRReadinessAnalyzer {
                 "Android向け安全性の確認候補があります（P/Invoke検出）"
             missingRuntime.isNotEmpty() ->
                 "FusionCoreの必須ローダー構成を確認できません"
+            snrApiFindings.any { it.type == FusionCoreApiFindingType.MEMBER_SIGNATURE_UNKNOWN } ->
+                "FusionCoreのAPI署名を一部解析できず、互換性は未判定です"
             snrApiFindings.isNotEmpty() ->
                 "FusionCoreのAPI照合で不一致候補があります"
             snrDependencyFindings.isNotEmpty() ->
@@ -120,7 +122,9 @@ object FusionCoreSNRReadinessAnalyzer {
             if (snrDependencyFindings.isNotEmpty()) {
                 add("SNR自身のAssemblyRefに未検出・バージョン差・重複版の候補があります。")
             }
-            if (snrApiFindings.isNotEmpty()) {
+            if (snrApiFindings.any { it.type == FusionCoreApiFindingType.MEMBER_SIGNATURE_UNKNOWN }) {
+                add("SNRが参照するCLRメンバー署名の一部をデコードできず、互換性を確定できていません。未照合を一致として扱っていません。")
+            } else if (snrApiFindings.isNotEmpty()) {
                 add("SNRが参照する型・メソッド・フィールドの署名に確認候補があります。詳細は通常のAPI診断欄に表示されます。")
             }
             if (!metadataComplete) {
