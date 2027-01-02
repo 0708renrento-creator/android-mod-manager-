@@ -18,7 +18,7 @@ class ManagedAssemblyMetadataInspectorTest {
         assertEquals("1.2.3.4", evidence.assemblyVersion)
         assertEquals(listOf(".NETCoreApp,Version=v6.0"), evidence.targetFrameworkMonikers)
         assertEquals(
-            listOf("BepInEx.Unity.IL2CPP", "HarmonyX", "System.Runtime"),
+            listOf("BepInEx.Unity.IL2CPP", "HarmonyX", "System.Runtime", "BepInEx.Core"),
             evidence.referencedAssemblyNames
         )
         assertEquals(
@@ -38,6 +38,11 @@ class ManagedAssemblyMetadataInspectorTest {
             it.fullName == "Sample.Api.Greeter" && it.assemblyName == "BepInEx.Unity.IL2CPP"
         })
         val greeter = evidence.typeDefinitions.first { it.fullName == "Sample.Api.Greeter" }
+        assertEquals("BepInEx.Unity.IL2CPP.BasePlugin", greeter.baseTypeFullName)
+        assertEquals("BepInEx.Unity.IL2CPP", greeter.baseTypeAssemblyName)
+        assertFalse(greeter.isAbstract)
+        assertFalse(greeter.isInterface)
+        assertEquals(listOf("Sample.Api.Greeter"), evidence.bepInPluginAttributedTypeNames)
         assertEquals(setOf(".ctor", "Initialize"), greeter.methodNames.toSet())
         assertEquals(
             listOf(".ctor", ".ctor", "Initialize", "MissingMethod"),
@@ -119,6 +124,11 @@ class ManagedAssemblyMetadataInspectorTest {
         val constructorName = addString(".ctor")
         val assemblyName = addString("SuperNewRoles")
         val bepinexName = addString("BepInEx.Unity.IL2CPP")
+        val bepInPluginTypeName = addString("BepInPlugin")
+        val bepInPluginNamespace = addString("BepInEx")
+        val basePluginTypeName = addString("BasePlugin")
+        val bepInExUnityNamespace = addString("BepInEx.Unity.IL2CPP")
+        val bepInExCoreName = addString("BepInEx.Core")
         val harmonyName = addString("HarmonyX")
         val systemRuntimeName = addString("System.Runtime")
         val greeterName = addString("Greeter")
@@ -161,13 +171,13 @@ class ManagedAssemblyMetadataInspectorTest {
             writeU64(validMask)
             writeU64(0) // Sorted mask
             writeU32(1) // Module
-            writeU32(2) // TypeRef
+            writeU32(4) // TypeRef
             writeU32(2) // TypeDef
             writeU32(2) // MethodDef
-            writeU32(4) // MemberRef
-            writeU32(1) // CustomAttribute
+            writeU32(5) // MemberRef
+            writeU32(2) // CustomAttribute
             writeU32(1) // Assembly
-            writeU32(3) // AssemblyRef
+            writeU32(4) // AssemblyRef
 
             // Module row
             writeU16(0)
@@ -180,10 +190,18 @@ class ManagedAssemblyMetadataInspectorTest {
             writeU16((3 shl 2) or 2)
             writeU16(typeName)
             writeU16(typeNamespace)
-            // TypeRef row: Sample.Api.Greeter from AssemblyRef row 1 (BepInEx)
+            // TypeRef row: Sample.Api.Greeter from AssemblyRef row 1 (BepInEx Unity IL2CPP)
             writeU16((1 shl 2) or 2)
             writeU16(greeterName)
             writeU16(sampleNamespace)
+            // TypeRef row: BepInEx.Unity.IL2CPP.BasePlugin
+            writeU16((1 shl 2) or 2)
+            writeU16(basePluginTypeName)
+            writeU16(bepInExUnityNamespace)
+            // TypeRef row: BepInEx.BepInPlugin from AssemblyRef row 4 (BepInEx.Core)
+            writeU16((4 shl 2) or 2)
+            writeU16(bepInPluginTypeName)
+            writeU16(bepInPluginNamespace)
 
             // TypeDef rows: <Module> and Sample.Api.Greeter
             writeU32(0)
@@ -195,7 +213,7 @@ class ManagedAssemblyMetadataInspectorTest {
             writeU32(0x00000001)
             writeU16(greeterName)
             writeU16(sampleNamespace)
-            writeU16(0)
+            writeU16((3 shl 2) or 1) // Extends TypeRef row 3: BepInEx BasePlugin
             writeU16(1)
             writeU16(1)
 
@@ -212,11 +230,19 @@ class ManagedAssemblyMetadataInspectorTest {
                 writeU16(listOf(greeterCtorName, initializeName, missingMethodName)[index])
                 writeU16(methodSignatureIndex)
             }
+            // MemberRef row 5: BepInPlugin::.ctor
+            writeU16((4 shl 3) or 1)
+            writeU16(constructorName)
+            writeU16(methodSignatureIndex)
 
             // CustomAttribute row: assembly-level TargetFrameworkAttribute
             writeU16((1 shl 5) or 14)
             writeU16((1 shl 3) or 3)
             writeU16(targetFrameworkBlobIndex)
+            // CustomAttribute row: BepInPlugin attribute applied to TypeDef row 2 (Greeter)
+            writeU16((2 shl 5) or 3)
+            writeU16((5 shl 3) or 3)
+            writeU16(0)
 
             // Assembly row: SuperNewRoles, Version=1.2.3.4
             writeU32(0x8004)
@@ -233,6 +259,7 @@ class ManagedAssemblyMetadataInspectorTest {
             writeAssemblyRef(2, 0, 0, 0, bepinexName, flags = 1, keyBlobIndex = publicKeyBlobIndex)
             writeAssemblyRef(2, 5, 0, 0, harmonyName)
             writeAssemblyRef(6, 0, 0, 0, systemRuntimeName)
+            writeAssemblyRef(1, 0, 0, 0, bepInExCoreName)
         }.toByteArray()
 
         val guidHeap = ByteArray(16)
