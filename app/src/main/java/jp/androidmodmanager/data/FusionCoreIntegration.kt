@@ -422,15 +422,20 @@ class FusionCoreIntegration(private val context: Context) {
         val root = resolveStorageRoot()
         val gameFolder = root.findFile(AMONG_US_PACKAGE)?.takeIf { it.isDirectory }
         val bepInExFolder = gameFolder?.findFile("BepInEx")?.takeIf { it.isDirectory }
-        val candidateLogs = bepInExFolder?.listFiles()?.filter { document ->
+        val treeUri = root.uri
+        val logListing = bepInExFolder?.let {
+            listDocumentFilesBounded(it, treeUri, MAX_RUNTIME_LOG_CANDIDATES)
+        }
+        val candidateLogs = logListing?.documents.orEmpty().filter { document ->
             val name = document.name.orEmpty()
             document.isFile && (
                 name.equals("LogOutput.log", ignoreCase = true) ||
                     Regex("""LogOutput\.\d+\.log""", RegexOption.IGNORE_CASE).matches(name)
                 )
-        }.orEmpty()
+        }
         val selectedLog = candidateLogs.maxByOrNull { it.lastModified() }
-        val crashCandidates = root.listFiles().filter { document ->
+        val crashListing = listDocumentFilesBounded(root, treeUri, MAX_RUNTIME_LOG_CANDIDATES)
+        val crashCandidates = crashListing.documents.filter { document ->
             val name = document.name.orEmpty()
             document.isFile && (
                 Regex("""java_crash_\d+\.txt""", RegexOption.IGNORE_CASE).matches(name) ||
@@ -438,8 +443,12 @@ class FusionCoreIntegration(private val context: Context) {
                 )
         }
         val selectedCrash = crashCandidates.maxByOrNull { it.lastModified() }
-        val logText = selectedLog?.let { readDocumentTail(it, MAX_RUNTIME_LOG_BYTES) }
-        val crashText = selectedCrash?.let { readDocumentTail(it, MAX_CRASH_LOG_BYTES) }
+        val logText = selectedLog?.let { readDocumentTail(it, MAX_RUNTIME_LOG_BYTES) }?.let { value ->
+            if (logListing?.truncated == true) "[ログ候補一覧を上限 ${MAX_RUNTIME_LOG_CANDIDATES} 件で打ち切りました。最新ファイルとは限りません。]\n$value" else value
+        }
+        val crashText = selectedCrash?.let { readDocumentTail(it, MAX_CRASH_LOG_BYTES) }?.let { value ->
+            if (crashListing.truncated) "[クラッシュ候補一覧を上限 ${MAX_RUNTIME_LOG_CANDIDATES} 件で打ち切りました。最新ファイルとは限りません。]\n$value" else value
+        }
         FusionCoreRuntimeLogAnalyzer.analyze(
             logText = logText,
             sourceFileName = selectedLog?.name,
@@ -876,13 +885,41 @@ class FusionCoreIntegration(private val context: Context) {
 
         record.files.forEach { cleanupEmptyParents(pluginRoot, it.relativePath) }
         val remainingRoot = pluginRoot.findFile(rootPath)
-        val leftoverMessage = if (remainingRoot != null && remainingRoot.isDirectory && remainingRoot.listFiles().isNotEmpty()) {
-            "追加ファイルが残っているためフォルダーは保持しました"
+        val treeUri = resolveStorageRoot().uri
+        val hasLeftovers = remainingRoot?.takeIf { it.isDirectory }?.let { directory ->
+            val listing = runCatching {
+                listChildrenBounded(toScanDocument(directory), treeUri, 0)
+            }.getOrNull()
+            listing == null || listing.truncated
+        } ?: false
+        val leftoverMessage = if (hasLeftovers) {
+            "追加ファイルが残っているか一覧を確認できないためフォルダーは保持しました"
         } else {
             "空の導入フォルダーも整理しました"
         }
         "管理対象MODを削除しました：${removedFiles}件 / $leftoverMessage"
         }
+    }
+
+    private data class BoundedDocumentFiles(
+        val documents: List<DocumentFile>,
+        val truncated: Boolean
+    )
+
+    private fun listDocumentFilesBounded(
+        folder: DocumentFile,
+        treeUri: Uri,
+        maxChildren: Int
+    ): BoundedDocumentFiles {
+        val listing = listChildrenBounded(toScanDocument(folder), treeUri, maxChildren)
+        val documents = listing.children.mapNotNull { child ->
+            val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, child.documentId)
+            DocumentFile.fromSingleUri(context, uri)
+        }
+        return BoundedDocumentFiles(
+            documents = documents,
+            truncated = listing.truncated || documents.size != listing.children.size
+        )
     }
 
     private data class PluginTreeSummary(
@@ -1130,13 +1167,20 @@ class FusionCoreIntegration(private val context: Context) {
     }
 
     private fun cleanupEmptyParents(pluginRoot: DocumentFile, relativePath: String) {
+        val treeUri = resolveStorageRoot().uri
         val segments = relativePath.split('/')
         for (count in segments.size - 1 downTo 1) {
             val parentPath = segments.take(count).joinToString("/")
             val directory = findDocument(pluginRoot, parentPath) ?: continue
-            if (directory.isDirectory && directory.listFiles().isEmpty()) {
+            if (!directory.isDirectory) continue
+            val listing = runCatching {
+                listChildrenBounded(toScanDocument(directory), treeUri, 0)
+            }.getOrNull() ?: break
+            if (!listing.truncated) {
                 val deleted = runCatching { directory.delete() }.getOrDefault(false)
                 if (!deleted && directory.exists()) break
+            } else {
+                break
             }
         }
     }
@@ -1217,38 +1261,39 @@ class FusionCoreIntegration(private val context: Context) {
     }
 
     private fun readDocumentTail(document: DocumentFile, maxBytes: Int): String {
-        val ring = ByteArray(maxBytes)
-        var writePosition = 0
-        var totalBytes = 0L
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-        val input = context.contentResolver.openInputStream(document.uri)
+        require(maxBytes > 0)
+        val descriptor = context.contentResolver.openFileDescriptor(document.uri, "r")
             ?: error("ログファイルを開けません：" + (document.name ?: "unknown"))
-        input.use { source ->
-            while (true) {
-                val count = source.read(buffer)
+        descriptor.use { pfd ->
+            val declaredLength = document.length()
+            val desiredOffset = if (declaredLength > maxBytes) declaredLength - maxBytes else 0L
+            val seeked = try {
+                android.system.Os.lseek(
+                    pfd.fileDescriptor,
+                    desiredOffset,
+                    android.system.OsConstants.SEEK_SET
+                )
+                true
+            } catch (_: android.system.ErrnoException) {
+                false
+            }
+
+            val output = ByteArrayOutputStream(minOf(maxBytes, 64 * 1024))
+            val buffer = ByteArray(8 * 1024)
+            val source = FileInputStream(pfd.fileDescriptor)
+            while (output.size() < maxBytes) {
+                val count = source.read(buffer, 0, minOf(buffer.size, maxBytes - output.size()))
                 if (count < 0) break
                 if (count == 0) continue
-                if (count >= maxBytes) {
-                    System.arraycopy(buffer, count - maxBytes, ring, 0, maxBytes)
-                    writePosition = 0
-                } else {
-                    val firstLength = minOf(count, maxBytes - writePosition)
-                    System.arraycopy(buffer, 0, ring, writePosition, firstLength)
-                    val remaining = count - firstLength
-                    if (remaining > 0) System.arraycopy(buffer, firstLength, ring, 0, remaining)
-                    writePosition = (writePosition + count) % maxBytes
-                }
-                totalBytes += count.toLong()
+                output.write(buffer, 0, count)
+            }
+            val text = output.toByteArray().toString(Charsets.UTF_8)
+            return if (seeked || desiredOffset == 0L) {
+                text
+            } else {
+                "[このストレージ提供元は末尾シーク非対応のため、先頭の最大 $maxBytes bytesを表示しています。]\n$text"
             }
         }
-        val validBytes = minOf(totalBytes, maxBytes.toLong()).toInt()
-        val start = if (totalBytes >= maxBytes) writePosition else 0
-        val result = ByteArray(validBytes)
-        val firstLength = minOf(validBytes, maxBytes - start)
-        System.arraycopy(ring, start, result, 0, firstLength)
-        val remaining = validBytes - firstLength
-        if (remaining > 0) System.arraycopy(ring, 0, result, firstLength, remaining)
-        return result.toString(Charsets.UTF_8)
     }
 
     private fun hashFile(file: File): String {
@@ -1491,6 +1536,10 @@ class FusionCoreIntegration(private val context: Context) {
         private const val MAX_PLUGIN_BYTES = 128L * 1024L * 1024L
         private const val MAX_PACKAGE_ARCHIVE_BYTES = 512L * 1024L * 1024L
         private const val MAX_RUNTIME_LOG_BYTES = 2 * 1024 * 1024
+        private const val MAX_RUNTIME_LOG_CANDIDATES = 128
+        private const val MAX_PLUGIN_TREE_SCAN_NODES = 8_000
+        private const val MAX_PLUGIN_TREE_SCAN_DEPTH = 16
+        private const val MAX_PLUGIN_ROOTS = 2_000
         private const val MAX_ASSEMBLY_SCAN_NODES = 8_000
         private const val MAX_ASSEMBLY_SCAN_FILES = 400
         private const val MAX_ASSEMBLY_SCAN_DEPTH = 16
