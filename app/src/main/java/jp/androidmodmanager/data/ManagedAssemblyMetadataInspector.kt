@@ -45,7 +45,11 @@ data class AssemblyTypeDefinitionEvidence(
     val methodNames: List<String>,
     val fieldNames: List<String>,
     val methods: List<AssemblyMethodDefinitionEvidence> = emptyList(),
-    val fields: List<AssemblyFieldDefinitionEvidence> = emptyList()
+    val fields: List<AssemblyFieldDefinitionEvidence> = emptyList(),
+    val baseTypeFullName: String? = null,
+    val baseTypeAssemblyName: String? = null,
+    val isAbstract: Boolean = false,
+    val isInterface: Boolean = false
 )
 
 data class ManagedAssemblyMetadataEvidence(
@@ -60,7 +64,8 @@ data class ManagedAssemblyMetadataEvidence(
     val memberReferences: List<AssemblyMemberReferenceEvidence> = emptyList(),
     val typeDefinitions: List<AssemblyTypeDefinitionEvidence> = emptyList(),
     val apiSurfaceComplete: Boolean = false,
-    val pinvokeMethodCount: Int? = null
+    val pinvokeMethodCount: Int? = null,
+    val bepInPluginAttributedTypeNames: List<String> = emptyList()
 )
 
 /**
@@ -267,6 +272,20 @@ object ManagedAssemblyMetadataInspector {
         val rawTypeDefinitions = readTypeDefinitions(
             bytes, strings, blobs, tableLayout, rawTypeReferences, assemblyInfo.first
         )
+        val bepInPluginTypeReferenceRows = rawTypeReferences.mapIndexedNotNull { index, type ->
+            if (type.fullName == "BepInEx.BepInPlugin" &&
+                type.assemblyName.equals("BepInEx.Core", ignoreCase = true)
+            ) index + 1 else null
+        }.toSet()
+        val bepInPluginConstructorRows = findAttributeConstructorRows(
+            bytes, strings, tableLayout, bepInPluginTypeReferenceRows
+        )
+        val bepInPluginAttributedTypeRows = readCustomAttributeTypeDefRows(
+            bytes, tableLayout, bepInPluginConstructorRows
+        )
+        val bepInPluginAttributedTypeNames = bepInPluginAttributedTypeRows.mapNotNull { row ->
+            rawTypeDefinitions.getOrNull(row - 1)?.fullName?.takeIf(String::isNotBlank)
+        }.distinct()
         val memberReferences = readMemberReferences(
             bytes, strings, blobs, tableLayout, rawTypeReferences, rawTypeDefinitions, assemblyInfo.first
         )
@@ -308,7 +327,8 @@ object ManagedAssemblyMetadataInspector {
             memberReferences = memberReferences.take(MAX_MEMBER_REFERENCES),
             typeDefinitions = typeDefinitions.take(MAX_TYPE_DEFINITIONS),
             apiSurfaceComplete = apiSurfaceComplete,
-            pinvokeMethodCount = pinvokeMethodCount
+            pinvokeMethodCount = pinvokeMethodCount,
+            bepInPluginAttributedTypeNames = bepInPluginAttributedTypeNames
         )
     }
 
@@ -519,6 +539,62 @@ object ManagedAssemblyMetadataInspector {
                 if (targetFrameworkPattern.matches(moniker)) add(moniker)
             }
         }.distinct()
+    }
+
+    private fun findAttributeConstructorRows(
+        bytes: ByteArray,
+        strings: StreamInfo,
+        layout: TableLayout,
+        targetTypeReferenceRows: Set<Int>
+    ): Set<Int> {
+        if (targetTypeReferenceRows.isEmpty()) return emptySet()
+        val table = 10 // MemberRef
+        val start = layout.rowStarts[table]
+        val count = layout.rowCounts[table]
+        if (start < 0 || count == 0) return emptySet()
+        val parentWidth = codedIndexSize("MemberRefParent", layout.rowCounts) ?: return emptySet()
+        val stringWidth = heapIndexSize(layout.heapSizes, 0)
+        val rowSize = layout.rowSizes[table]
+        return buildSet {
+            repeat(minOf(count, MAX_MEMBER_REFERENCES)) { index ->
+                val row = start + index * rowSize
+                val parent = readIndex(bytes, row, parentWidth) ?: return@repeat
+                val nameIndex = readIndex(bytes, row + parentWidth, stringWidth) ?: return@repeat
+                val parentIsTargetType = (parent and 0x7) == 1 &&
+                    (parent ushr 3) in targetTypeReferenceRows
+                val name = readHeapString(bytes, strings, nameIndex)
+                if (parentIsTargetType && name == ".ctor") add(index + 1)
+            }
+        }
+    }
+
+    private fun readCustomAttributeTypeDefRows(
+        bytes: ByteArray,
+        layout: TableLayout,
+        constructorMemberReferenceRows: Set<Int>
+    ): Set<Int> {
+        if (constructorMemberReferenceRows.isEmpty()) return emptySet()
+        val table = 12 // CustomAttribute
+        val start = layout.rowStarts[table]
+        val count = layout.rowCounts[table]
+        if (start < 0 || count == 0) return emptySet()
+        val parentWidth = codedIndexSize("HasCustomAttribute", layout.rowCounts) ?: return emptySet()
+        val constructorWidth = codedIndexSize("CustomAttributeType", layout.rowCounts) ?: return emptySet()
+        val rowSize = layout.rowSizes[table]
+        return buildSet {
+            repeat(minOf(count, MAX_CUSTOM_ATTRIBUTE_ROWS)) { index ->
+                val row = start + index * rowSize
+                val parent = readIndex(bytes, row, parentWidth) ?: return@repeat
+                val constructor = readIndex(bytes, row + parentWidth, constructorWidth) ?: return@repeat
+                val parentIsTypeDefinition = (parent and 0x1f) == 3
+                val parentRow = parent ushr 5
+                val constructorIsMemberReference = (constructor and 0x7) == 3
+                val constructorRow = constructor ushr 3
+                if (parentIsTypeDefinition && parentRow > 0 &&
+                    constructorIsMemberReference && constructorRow in constructorMemberReferenceRows
+                ) add(parentRow)
+            }
+        }
     }
 
     private data class RawTypeReference(
@@ -1196,6 +1272,7 @@ object ManagedAssemblyMetadataInspector {
     private const val MAX_TABLE_ROWS = 100_000
     private const val MAX_ASSEMBLY_REFERENCES = 256
     private const val MAX_TYPE_REFERENCES = 2_000
+    private const val MAX_CUSTOM_ATTRIBUTE_ROWS = 20_000
     private const val MAX_MEMBER_REFERENCES = 4_000
     private const val MAX_TYPE_DEFINITIONS = 5_000
     private const val MAX_TOTAL_METHOD_DEFINITIONS = 40_000
