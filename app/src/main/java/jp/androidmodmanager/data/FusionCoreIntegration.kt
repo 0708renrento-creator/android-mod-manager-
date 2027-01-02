@@ -449,13 +449,34 @@ class FusionCoreIntegration(private val context: Context) {
         val crashText = selectedCrash?.let { readDocumentTail(it, MAX_CRASH_LOG_BYTES) }?.let { value ->
             if (crashListing.truncated) "[クラッシュ候補一覧を上限 ${MAX_RUNTIME_LOG_CANDIDATES} 件で打ち切りました。最新ファイルとは限りません。]\n$value" else value
         }
-        FusionCoreRuntimeLogAnalyzer.analyze(
+        val report = FusionCoreRuntimeLogAnalyzer.analyze(
             logText = logText,
             sourceFileName = selectedLog?.name,
             lastModified = selectedLog?.lastModified(),
             crashLogName = selectedCrash?.name,
             crashLogText = crashText
         )
+        val evidencePreferences = context.getSharedPreferences(
+            FusionCoreRuntimeLaunchEvidenceStore.PREFERENCES_NAME,
+            Context.MODE_PRIVATE
+        )
+        val evidence = FusionCoreRuntimeLaunchEvidenceAnalyzer.analyze(
+            requestedAtMs = evidencePreferences.getLong(
+                FusionCoreRuntimeLaunchEvidenceStore.KEY_REQUESTED_AT_MS,
+                0L
+            ).takeIf { it > 0L },
+            activityAcceptedAtMs = evidencePreferences.getLong(
+                FusionCoreRuntimeLaunchEvidenceStore.KEY_ACTIVITY_ACCEPTED_AT_MS,
+                0L
+            ).takeIf { it > 0L },
+            failureCode = evidencePreferences.getString(
+                FusionCoreRuntimeLaunchEvidenceStore.KEY_FAILURE_CODE,
+                null
+            ),
+            logLastModifiedMs = selectedLog?.lastModified()?.takeIf { it > 0L },
+            chainloaderComplete = report.startupComplete
+        )
+        report.copy(details = report.details + "\\n" + "内蔵起動との照合：" + evidence.message)
     }
 
     /**
