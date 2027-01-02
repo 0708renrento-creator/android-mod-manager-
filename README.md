@@ -248,3 +248,19 @@ A successful Chainloader log is not proof that every MOD feature works in-game. 
 - Debug builds use the distinct `.phase21` application ID so the new test build can be installed alongside earlier phase apps.
 
 **Phase 21 limitation:** exact AssemblyRef metadata is now visible, but this phase does not yet compare every method/type reference against the particular FusionCore runtime assemblies on the device. A reported version match alone cannot prove API compatibility or gameplay operation; the report remains UNKNOWN until runtime evidence is available.
+
+
+## Phase 22 — FusionCore runtime assembly dependency inspection
+
+- Adds a read-only scan of `BepInEx/core`, `BepInEx/interop`, and `BepInEx/plugins` under the user-selected FusionCore folder.
+- Reads bounded PE / ECMA-335 Assembly identities and AssemblyRef entries; no DLL is loaded, executed, copied, or modified by this diagnostic.
+- Compares plugin references with actual assembly names and four-part versions observed in the scanned runtime and plugin folders.
+- Reports references not found in the scanned folders, version differences, and duplicate assembly names with multiple versions as separate findings.
+- Filters common .NET framework references from the missing-folder list to avoid presenting normal framework assemblies as absent just because they are not stored in BepInEx/core or interop.
+- Makes the scan read-only and bounded: at most 400 DLLs, 8 MB read per DLL, 128 MB total data, 8,000 filesystem nodes, and 16 directory levels.
+- Adds a mobile-friendly diagnostic card to MOD management with scanned counts, findings, skipped files, and scan time.
+- Missing references are labelled as not found in the scanned folders, not as a confirmed missing dependency. Version differences do not automatically block installation.
+- No Room schema migration. Existing imports, profiles, backups, GitHub settings, FusionCore install registry, and old phase apps are preserved.
+- Debug builds use the separate `.phase22` application ID.
+
+**Phase 22 limitation:** the scanner compares assembly identity and referenced versions, but it does not resolve every type/method signature against the target assemblies. A version match does not prove API compatibility or successful runtime loading. Continue to use the BepInEx log diagnostic and in-game testing for final confirmation.
