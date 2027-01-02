@@ -85,7 +85,7 @@ public final class GameRuntime {
         };
         RuntimeEvidence.recordCurrent("GAME_CONTEXT_PREPARED", info.sourceDir);
         return prepared;
-        } catch (ReflectiveOperationException | RuntimeException error) {
+        } catch (RuntimeException error) {
             RuntimeEvidence.recordCurrent(
                     "GAME_CONTEXT_PREPARATION_FAILED",
                     error.getClass().getSimpleName()
