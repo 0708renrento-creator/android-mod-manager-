@@ -13,8 +13,8 @@ android {
         applicationId = "jp.androidmodmanager"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.15.0-phase15"
+        versionCode = 16
+        versionName = "0.16.0-phase16"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -37,11 +37,11 @@ android {
         }
     }
 
-    // Keep the Phase 14 test app side-by-side with Phase 13. This avoids
+    // Keep the Phase 16 test app side-by-side with earlier phase builds. This avoids
     // uninstalling the old app when CI debug signing keys differ.
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".phase15"
+            applicationIdSuffix = ".phase16"
             versionNameSuffix = "-side-by-side"
         }
     }

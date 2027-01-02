@@ -46,6 +46,7 @@ import jp.androidmodmanager.data.GameInstallStatus
 import jp.androidmodmanager.data.ModLauncherStatus
 import jp.androidmodmanager.data.GameIntegration
 import jp.androidmodmanager.data.FusionCoreIntegration
+import jp.androidmodmanager.data.FusionCoreInstalledPlugin
 import jp.androidmodmanager.data.FusionCoreStatus
 import jp.androidmodmanager.data.ImportedFile
 import jp.androidmodmanager.data.ModMetadata
@@ -95,6 +96,27 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
     var fusionCoreStatus by remember { mutableStateOf(FusionCoreIntegration(context).checkStatus()) }
     var pendingFusionInstall by remember { mutableStateOf<Pair<ImportedFile, ModMetadata>?>(null) }
     var pendingFusionPackage by remember { mutableStateOf<ImportedFile?>(null) }
+    var pendingFusionUninstall by remember { mutableStateOf<FusionCoreInstalledPlugin?>(null) }
+    var installedFusionPlugins by remember { mutableStateOf(emptyList<FusionCoreInstalledPlugin>()) }
+    var fusionCorePluginsLoading by remember { mutableStateOf(false) }
+
+    val refreshFusionCorePlugins: () -> Unit = {
+        if (!fusionCoreStatus.storageRootConfigured) {
+            installedFusionPlugins = emptyList()
+            fusionCorePluginsLoading = false
+        } else {
+            scope.launch {
+                fusionCorePluginsLoading = true
+                try {
+                    installedFusionPlugins = FusionCoreIntegration(context).listInstalledPlugins()
+                } catch (error: Exception) {
+                    snackbar.showSnackbar("FusionCoreのMOD一覧を取得できませんでした：" + (error.message ?: "不明なエラー"))
+                } finally {
+                    fusionCorePluginsLoading = false
+                }
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -103,10 +125,35 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                 gameStatus = integration.checkInstalled()
                 starlightStatus = integration.checkStarlightInstalled()
                 fusionCoreStatus = FusionCoreIntegration(context).checkStatus()
+                if (fusionCoreStatus.storageRootConfigured) {
+                    scope.launch {
+                        fusionCorePluginsLoading = true
+                        try {
+                            installedFusionPlugins = FusionCoreIntegration(context).listInstalledPlugins()
+                        } catch (_: Exception) {
+                            // The MOD management page exposes an explicit retry action.
+                        } finally {
+                            fusionCorePluginsLoading = false
+                        }
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(page, fusionCoreStatus.storageRootConfigured) {
+        if (page == Page.MODS && fusionCoreStatus.storageRootConfigured) {
+            fusionCorePluginsLoading = true
+            try {
+                installedFusionPlugins = FusionCoreIntegration(context).listInstalledPlugins()
+            } catch (error: Exception) {
+                snackbar.showSnackbar("FusionCoreのMOD一覧を取得できませんでした：" + (error.message ?: "不明なエラー"))
+            } finally {
+                fusionCorePluginsLoading = false
+            }
+        }
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
@@ -374,7 +421,12 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                                     snackbar.showSnackbar(message)
                                 }
                             }
-                        }
+                        },
+                        installedFusionPlugins = installedFusionPlugins,
+                        fusionCoreStorageConfigured = fusionCoreStatus.storageRootConfigured,
+                        fusionCorePluginsLoading = fusionCorePluginsLoading,
+                        onRefreshFusionCorePlugins = refreshFusionCorePlugins,
+                        onUninstallFusionPlugin = { pendingFusionUninstall = it }
                     )
                     Page.PROFILES -> ProfilesPage(
                         profiles = profiles,
@@ -457,6 +509,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                             try {
                                 val result = FusionCoreIntegration(context).installManagedPackage(targetFile)
                                 snackbar.showSnackbar(result)
+                                refreshFusionCorePlugins()
                             } catch (error: Exception) {
                                 snackbar.showSnackbar("ZIP導入に失敗しました：" + (error.message ?: "不明なエラー"))
                             }
@@ -486,6 +539,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                                 val result = FusionCoreIntegration(context)
                                     .installManagedPlugin(targetFile, targetMetadata)
                                 snackbar.showSnackbar(result)
+                                refreshFusionCorePlugins()
                             } catch (error: Exception) {
                                 snackbar.showSnackbar("FusionCoreへの導入に失敗しました：" + (error.message ?: "不明なエラー"))
                             }
@@ -494,6 +548,39 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                 },
                 dismissButton = {
                     OutlinedButton(onClick = { pendingFusionInstall = null }) { Text("キャンセル") }
+                }
+            )
+        }
+
+        pendingFusionUninstall?.let { target ->
+            AlertDialog(
+                onDismissRequest = { pendingFusionUninstall = null },
+                title = { Text("導入MODを削除しますか？") },
+                text = {
+                    Text(
+                        "「${target.displayName}」のうち、このアプリが導入し、SHA-256が導入時と一致するファイルだけを削除します。手動で追加されたファイルや内容が変更されたファイルは削除しません。削除後にAmong Usを再起動してください。"
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            pendingFusionUninstall = null
+                            scope.launch {
+                                try {
+                                    val result = FusionCoreIntegration(context).uninstallManagedPlugin(target.id)
+                                    snackbar.showSnackbar(result)
+                                    refreshFusionCorePlugins()
+                                } catch (error: Exception) {
+                                    snackbar.showSnackbar("MOD削除を中止しました：" + (error.message ?: "不明なエラー"))
+                                    refreshFusionCorePlugins()
+                                }
+                            }
+                        },
+                        enabled = target.canUninstall
+                    ) { Text("検証して削除") }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { pendingFusionUninstall = null }) { Text("キャンセル") }
                 }
             )
         }
@@ -573,7 +660,7 @@ private fun HomePage(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF7DD6C1))
                         Spacer(Modifier.width(8.dp))
-                        Text("実装済み機能 · Phase 1〜15", fontWeight = FontWeight.Bold)
+                        Text("実装済み機能 · Phase 1〜16", fontWeight = FontWeight.Bold)
                     }
                     FeatureLine("ファイル選択・複数取り込み・書き出し")
                     FeatureLine("SHA-256による重複チェック")
@@ -858,7 +945,12 @@ private fun ModManagementPage(
     installedGameVersion: String?,
     analyzingFileId: String?,
     onAnalyze: (ImportedFile) -> Unit,
-    onAddDependencies: (List<String>) -> Unit
+    onAddDependencies: (List<String>) -> Unit,
+    installedFusionPlugins: List<FusionCoreInstalledPlugin>,
+    fusionCoreStorageConfigured: Boolean,
+    fusionCorePluginsLoading: Boolean,
+    onRefreshFusionCorePlugins: () -> Unit,
+    onUninstallFusionPlugin: (FusionCoreInstalledPlugin) -> Unit
 ) {
     val candidates = files.filter { it.fileType in setOf("DLL", "ZIP", "APK", "JSON", "XML", "ARCHIVE") }
     LazyColumn(
@@ -881,6 +973,15 @@ private fun ModManagementPage(
             installedGameVersion = installedGameVersion
         )
         item { CompatibilitySummaryCard(profileName, diagnosticReport, onAddDependencies) }
+        item {
+            FusionCoreInstalledModsCard(
+                plugins = installedFusionPlugins,
+                storageConfigured = fusionCoreStorageConfigured,
+                loading = fusionCorePluginsLoading,
+                onRefresh = onRefreshFusionCorePlugins,
+                onUninstall = onUninstallFusionPlugin
+            )
+        }
         if (candidates.isEmpty()) {
             item {
                 Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
@@ -936,6 +1037,85 @@ private fun ModManagementPage(
             }
         }
         item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+
+@Composable
+private fun FusionCoreInstalledModsCard(
+    plugins: List<FusionCoreInstalledPlugin>,
+    storageConfigured: Boolean,
+    loading: Boolean,
+    onRefresh: () -> Unit,
+    onUninstall: (FusionCoreInstalledPlugin) -> Unit
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("FusionCore 導入済みMOD", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("実際のpluginsフォルダーを読み取り、アプリ管理対象だけ安全に削除できます。", color = muted, style = MaterialTheme.typography.bodySmall)
+                }
+                IconButton(onClick = onRefresh, enabled = storageConfigured && !loading) {
+                    Icon(Icons.Default.Refresh, contentDescription = "導入済みMODを再読み込み", tint = accent)
+                }
+            }
+            when {
+                !storageConfigured -> Text(
+                    "ホーム画面でFusionCoreフォルダーを指定すると、導入済みMODを確認できます。",
+                    color = Color(0xFFFFD58A),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text("FusionCoreのMOD一覧を確認中…", color = muted, style = MaterialTheme.typography.bodySmall)
+                }
+                plugins.isEmpty() -> Text(
+                    "導入済みMODは見つかりませんでした。DLLまたはAndroid対応MOD ZIPを取り込んで導入してください。",
+                    color = muted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                else -> plugins.forEachIndexed { index, plugin ->
+                    if (index > 0) HorizontalDivider(color = Color(0xFF2B3852))
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(plugin.displayName, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    plugin.relativePath + " · " + plugin.fileCount + "ファイル · " + formatBytes(plugin.sizeBytes),
+                                    color = muted,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                            if (plugin.canUninstall) {
+                                OutlinedButton(onClick = { onUninstall(plugin) }) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("削除")
+                                }
+                            }
+                        }
+                        Text(
+                            plugin.status,
+                            color = when {
+                                plugin.canUninstall -> Color(0xFF7DD6C1)
+                                plugin.isManagedByApp -> Color(0xFFFFD58A)
+                                else -> muted
+                            },
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        if (plugin.isManagedByApp && !plugin.canUninstall) {
+                            Text("ファイルの変更を確認したため、誤削除防止で削除を無効にしています。", color = Color(0xFFE6D8BC), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+            Text(
+                "外部から手動で入れたMODは表示のみです。アプリ管理MODも、記録されたファイルのハッシュが一致した場合だけ削除できます。",
+                color = muted,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
     }
 }
 
@@ -1245,14 +1425,14 @@ private fun SettingsPage(fileCount: Int) {
         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Among Us MOD Manager")
-                Text("Version 0.15.0 · Phase 15", color = muted)
+                Text("Version 0.16.0 · Phase 16", color = muted)
                 Text("保存ファイル：" + fileCount + "件", color = muted)
                 HorizontalDivider(color = Color(0xFF2B3852))
                 Text("保存先：このアプリ専用の内部ストレージ", color = muted, style = MaterialTheme.typography.bodySmall)
                 Text("ファイルの取り込みと書き出しにはAndroid標準のファイル選択機能を使います。", color = muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Text("プロファイル・バックアップ、GitHubリリース管理、依存関係診断、Starlight公開カタログ連携、FusionCoreへのDLL / ZIP配置に対応しました。MODの動作確認は実機と対象ゲーム版で行ってください。", color = muted)
+        Text("プロファイル・バックアップ、GitHubリリース管理、依存関係診断、Starlight公開カタログ連携、FusionCoreへのDLL / ZIP導入、導入済みMOD一覧、SHA-256検証付き削除に対応しました。MODの動作確認は実機と対象ゲーム版で行ってください。", color = muted)
     }
 }
 

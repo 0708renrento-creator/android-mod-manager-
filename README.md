@@ -174,3 +174,16 @@ The GitHub Actions debug APK uses the application ID `jp.androidmodmanager.phase
 
 ### Phase 15 limitations
 The package installer accepts managed PE DLLs and copies companion data files, but it does not convert Windows DLLs, compile source projects, install native `.so` dependencies, or verify a plugin's referenced game APIs / target framework. A CLR header is only a format check, not a runtime-compatibility guarantee. Runtime testing on the target Android device and exact Among Us version is still required.
+
+
+## Phase 16 — Installed MOD inventory and safe uninstall
+
+- Reads the actual FusionCore/BepInEx/plugins directory and lists managed and externally installed plugin DLLs/package folders.
+- Records only files newly created by this manager in a versioned app-private ownership index; identical pre-existing files are never claimed as manager-owned.
+- Rechecks SHA-256 for every recorded file before uninstall. If any existing target changed, the whole uninstall is stopped before the first deletion.
+- Uninstalls only manager-owned files. Extra files added by the user are preserved; non-empty package folders remain in place.
+- Cleans up empty package subdirectories and refreshes the installed list after import/install/uninstall and app resume.
+- Adds unit tests for registry serialization, duplicate merge behavior, conflicting hashes, path traversal and fail-closed parsing.
+- No Room schema changes. This build uses a separate `.phase16` application ID so earlier app installs and their private data remain untouched.
+
+The installed list is a file inventory, not runtime proof that a plugin loaded successfully. Device/game-version validation is still required. Files manually placed in FusionCore remain visible but are intentionally not deletable through the manager.

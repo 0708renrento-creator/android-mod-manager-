@@ -151,6 +151,29 @@ class FusionCoreIntegration(private val context: Context) {
                 throw error
             }
 
+            try {
+                persistManagedInstall(
+                    rootPath = destinationName,
+                    displayName = file.displayName,
+                    files = listOf(
+                        FusionCoreManagedFile(
+                            relativePath = destinationName,
+                            sha256 = expectedHash,
+                            sizeBytes = file.sizeBytes
+                        )
+                    )
+                )
+            } catch (error: Throwable) {
+                val removed = runCatching { destination.delete() }.getOrDefault(false)
+                if (!removed && destination.exists()) {
+                    throw IllegalStateException(
+                        "管理記録を保存できず、導入したDLLも削除できませんでした。FusionCore/plugins/$destinationName を確認してください。",
+                        error
+                    )
+                }
+                throw error
+            }
+
             "FusionCoreへ導入しました：$destinationName"
         }
 
@@ -240,6 +263,23 @@ class FusionCoreIntegration(private val context: Context) {
                     }
                     newlyInstalledFiles++
                 }
+                if (createdFiles.isNotEmpty()) {
+                    val preparedByPath = prepared.files.associateBy { it.relativePath }
+                    val managedFiles = createdFiles.map { (_, relativePath) ->
+                        val item = preparedByPath[relativePath]
+                            ?: error("導入記録に対応するZIPファイルがありません：$relativePath")
+                        FusionCoreManagedFile(
+                            relativePath = "$packageName/$relativePath",
+                            sha256 = item.sha256,
+                            sizeBytes = item.sizeBytes
+                        )
+                    }
+                    persistManagedInstall(
+                        rootPath = packageName,
+                        displayName = file.displayName,
+                        files = managedFiles
+                    )
+                }
             } catch (error: Throwable) {
                 val cleanupFailures = mutableListOf<String>()
                 createdFiles.asReversed().forEach { (document, relativePath) ->
@@ -270,6 +310,214 @@ class FusionCoreIntegration(private val context: Context) {
             }
         } finally {
             workspace.deleteRecursively()
+        }
+    }
+
+
+    /**
+     * Lists BepInEx plugin DLLs and package directories. Uninstall is offered only for entries
+     * whose ownership record exists and whose recorded file hashes still match.
+     */
+    suspend fun listInstalledPlugins(): List<FusionCoreInstalledPlugin> = withContext(Dispatchers.IO) {
+        val pluginRoot = findPluginsDirectory(resolveStorageRoot())
+            ?: return@withContext emptyList()
+        val records = readManagedInstallRecords()
+        val recordByRoot = records.associateBy { it.rootPath }
+        val discoveredRoots = linkedSetOf<String>()
+
+        pluginRoot.listFiles().forEach { child ->
+            val childName = child.name.orEmpty()
+            if (child.isFile && childName.endsWith(".dll", ignoreCase = true)) {
+                discoveredRoots += childName
+            } else if (child.isDirectory) {
+                val summary = summarizePluginTree(child)
+                if (summary.containsDll) discoveredRoots += childName
+            }
+        }
+        records.forEach { discoveredRoots += it.rootPath }
+
+        discoveredRoots.mapNotNull { rootPath ->
+            if (!FusionCoreInstallRegistry.isSafeRootPath(rootPath)) return@mapNotNull null
+            val document = pluginRoot.findFile(rootPath)
+            val record = recordByRoot[rootPath]
+            val summary = document?.let { summarizePluginTree(it) }
+            var contentChanged = false
+            var missingTrackedFile = false
+            record?.files?.forEach { managedFile ->
+                val target = findDocument(pluginRoot, managedFile.relativePath)
+                if (target == null) {
+                    missingTrackedFile = true
+                } else if (!target.isFile || hashDocument(target.uri) != managedFile.sha256) {
+                    contentChanged = true
+                }
+            }
+            val displayName = record?.displayName ?: rootPath
+            val status = when {
+                record == null -> "外部導入MOD（このアプリから削除できません）"
+                contentChanged -> "内容変更を検出（誤削除防止のため削除停止）"
+                missingTrackedFile -> "管理対象ファイルの一部が見つかりません"
+                else -> "このアプリで導入・SHA-256検証済み"
+            }
+            FusionCoreInstalledPlugin(
+                id = rootPath,
+                displayName = displayName,
+                relativePath = rootPath,
+                isManagedByApp = record != null,
+                canUninstall = record != null && !contentChanged,
+                fileCount = summary?.fileCount ?: (record?.files?.size ?: 0),
+                sizeBytes = summary?.sizeBytes ?: (record?.files?.sumOf { it.sizeBytes } ?: 0L),
+                status = if (summary?.truncated == true) "$status · 一覧集計は上限で省略" else status
+            )
+        }.sortedBy { it.displayName.lowercase() }
+    }
+
+    /**
+     * Removes only paths the manager created. Every existing target is hash-checked before the
+     * first deletion, so a user-modified file prevents the entire uninstall operation.
+     */
+    suspend fun uninstallManagedPlugin(rootPath: String): String = withContext(Dispatchers.IO) {
+        require(FusionCoreInstallRegistry.isSafeRootPath(rootPath)) {
+            "削除対象のMODパスが不正です"
+        }
+        val pluginRoot = findPluginsDirectory(resolveStorageRoot())
+            ?: error("FusionCoreのpluginsフォルダーが見つかりません")
+        var records = readManagedInstallRecords()
+        val record = records.firstOrNull { it.rootPath == rootPath }
+            ?: error("このアプリが導入したMODとして記録されていません。外部MODは削除しません")
+
+        val targets = record.files.map { managedFile ->
+            require(
+                FusionCoreInstallRegistry.isSafeRelativePath(managedFile.relativePath) &&
+                    (managedFile.relativePath == rootPath || managedFile.relativePath.startsWith("$rootPath/"))
+            ) { "管理記録の保存先が不正です。安全のため削除を中止しました" }
+            val document = findDocument(pluginRoot, managedFile.relativePath)
+            if (document != null) {
+                require(document.isFile) { "削除対象がファイルではありません：${managedFile.relativePath}" }
+                require(hashDocument(document.uri) == managedFile.sha256) {
+                    "内容が導入時から変更されています。誤削除防止のため削除を中止しました：${managedFile.relativePath}"
+                }
+            }
+            managedFile to document
+        }
+
+        var removedFiles = 0
+        targets.forEach { (managedFile, document) ->
+            if (document != null) {
+                val deleted = runCatching { document.delete() }.getOrDefault(false)
+                require(deleted || !document.exists()) {
+                    "MODファイルを削除できませんでした：${managedFile.relativePath}"
+                }
+                removedFiles++
+            }
+            val current = records.firstOrNull { it.rootPath == rootPath }
+                ?: error("削除記録が見つかりません")
+            val remainingFiles = current.files.filterNot { it.relativePath == managedFile.relativePath }
+            records = if (remainingFiles.isEmpty()) {
+                records.filterNot { it.rootPath == rootPath }
+            } else {
+                records.map { if (it.rootPath == rootPath) it.copy(files = remainingFiles) else it }
+            }
+            saveManagedInstallRecords(records)
+        }
+
+        record.files.forEach { cleanupEmptyParents(pluginRoot, it.relativePath) }
+        val remainingRoot = pluginRoot.findFile(rootPath)
+        val leftoverMessage = if (remainingRoot != null && remainingRoot.isDirectory && remainingRoot.listFiles().isNotEmpty()) {
+            "追加ファイルが残っているためフォルダーは保持しました"
+        } else {
+            "空の導入フォルダーも整理しました"
+        }
+        "管理対象MODを削除しました：$removedFiles件 / $leftoverMessage"
+    }
+
+    private data class PluginTreeSummary(
+        val fileCount: Int,
+        val sizeBytes: Long,
+        val containsDll: Boolean,
+        val truncated: Boolean
+    )
+
+    private fun summarizePluginTree(root: DocumentFile): PluginTreeSummary {
+        var visited = 0
+        fun visit(node: DocumentFile, depth: Int): PluginTreeSummary {
+            if (depth > 16 || visited >= 2_000) {
+                return PluginTreeSummary(0, 0L, false, true)
+            }
+            visited++
+            val name = node.name.orEmpty()
+            if (node.isFile) {
+                return PluginTreeSummary(
+                    fileCount = 1,
+                    sizeBytes = node.length().coerceAtLeast(0L),
+                    containsDll = name.endsWith(".dll", ignoreCase = true),
+                    truncated = false
+                )
+            }
+            if (!node.isDirectory) return PluginTreeSummary(0, 0L, false, false)
+
+            var fileCount = 0
+            var sizeBytes = 0L
+            var containsDll = false
+            var truncated = false
+            val children = runCatching { node.listFiles().toList() }.getOrElse {
+                return PluginTreeSummary(0, 0L, false, true)
+            }
+            children.forEach { child ->
+                val childSummary = visit(child, depth + 1)
+                fileCount += childSummary.fileCount
+                sizeBytes = if (Long.MAX_VALUE - sizeBytes < childSummary.sizeBytes) {
+                    Long.MAX_VALUE
+                } else {
+                    sizeBytes + childSummary.sizeBytes
+                }
+                containsDll = containsDll || childSummary.containsDll
+                truncated = truncated || childSummary.truncated
+            }
+            return PluginTreeSummary(fileCount, sizeBytes, containsDll, truncated)
+        }
+        return visit(root, 0)
+    }
+
+    private fun findPluginsDirectory(root: DocumentFile): DocumentFile? {
+        val game = root.findFile(AMONG_US_PACKAGE)?.takeIf { it.isDirectory } ?: return null
+        val bepinex = game.findFile("BepInEx")?.takeIf { it.isDirectory } ?: return null
+        return bepinex.findFile("plugins")?.takeIf { it.isDirectory }
+    }
+
+    private fun readManagedInstallRecords(): List<FusionCoreManagedInstall> =
+        FusionCoreInstallRegistry.decode(preferences.getString(KEY_MANAGED_INSTALLS, null))
+
+    private fun saveManagedInstallRecords(records: List<FusionCoreManagedInstall>) {
+        val saved = preferences.edit()
+            .putString(KEY_MANAGED_INSTALLS, FusionCoreInstallRegistry.encode(records))
+            .commit()
+        check(saved) { "MODの管理記録を保存できませんでした" }
+    }
+
+    private fun persistManagedInstall(
+        rootPath: String,
+        displayName: String,
+        files: List<FusionCoreManagedFile>
+    ) {
+        val merged = FusionCoreInstallRegistry.merge(
+            existing = readManagedInstallRecords(),
+            rootPath = rootPath,
+            displayName = displayName,
+            newFiles = files,
+            installedAt = System.currentTimeMillis()
+        )
+        saveManagedInstallRecords(merged)
+    }
+
+    private fun cleanupEmptyParents(pluginRoot: DocumentFile, relativePath: String) {
+        val segments = relativePath.split('/')
+        for (count in segments.size - 1 downTo 1) {
+            val parentPath = segments.take(count).joinToString("/")
+            val directory = findDocument(pluginRoot, parentPath) ?: continue
+            if (directory.isDirectory && directory.listFiles().isEmpty()) {
+                val deleted = runCatching { directory.delete() }.getOrDefault(false)
+                if (!deleted && directory.exists()) break
+            }
         }
     }
 
@@ -437,6 +685,7 @@ class FusionCoreIntegration(private val context: Context) {
         private const val FUSION_CORE_FOLDER = "FusionCore"
         private const val PREFERENCES_NAME = "fusion_core_integration"
         private const val KEY_STORAGE_TREE_URI = "storage_tree_uri"
+        private const val KEY_MANAGED_INSTALLS = "managed_installs_v1"
         private const val MAX_PLUGIN_BYTES = 128L * 1024L * 1024L
         private const val MAX_PACKAGE_ARCHIVE_BYTES = 512L * 1024L * 1024L
     }
