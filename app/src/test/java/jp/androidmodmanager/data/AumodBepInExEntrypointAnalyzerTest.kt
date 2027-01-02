@@ -35,7 +35,8 @@ class AumodBepInExEntrypointAnalyzerTest {
                 "SampleShared.MobileBase",
                 base = "BepInEx.Unity.IL2CPP.BasePlugin",
                 baseAssembly = "BepInEx.Unity.IL2CPP"
-            )
+            ),
+            attributed = emptyList()
         )
         val report = AumodBepInExEntrypointAnalyzer.analyzeMetadata(entry, listOf(library))
         assertEquals(AumodEntrypointStatus.VERIFIED_BEPINEX_IL2CPP_PLUGIN, report.status)
