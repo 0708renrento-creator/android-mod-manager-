@@ -569,7 +569,7 @@ class FusionCoreIntegration(private val context: Context) {
             require(hashFile(source) == expectedArchiveHash) {
                 "パッケージの読み取り中に元ファイルが変更されました。もう一度取り込んでください"
             }
-            if (aumodInspection != null) {
+            val filesToInstall = if (aumodInspection != null) {
                 val expectedPaths = aumodInspection.manifest.files
                     .map { it.path.lowercase(Locale.ROOT) }
                     .toSet()
@@ -583,13 +583,13 @@ class FusionCoreIntegration(private val context: Context) {
                 } == 1) {
                     "AUMODのルートマニフェストが展開結果に正確に1件ありません"
                 }
-                val filesToInstall = prepared.files.filterNot {
+                val payloadFiles = prepared.files.filterNot {
                     it.relativePath.equals(AumodPackageInspector.MANIFEST_NAME, ignoreCase = true)
                 }
                 require(stagedPayloadPaths == expectedPaths) {
                     "AUMODのマニフェストと展開したpayloadのファイル一覧が一致しません"
                 }
-                val stagedByPath = filesToInstall.associateBy {
+                val stagedByPath = payloadFiles.associateBy {
                     it.relativePath.lowercase(Locale.ROOT)
                 }
                 aumodInspection.manifest.files.forEach { declaration ->
@@ -603,13 +603,16 @@ class FusionCoreIntegration(private val context: Context) {
                     .filter { it.role == "entrypoint" || it.role == "managed-library" }
                     .map { it.path.lowercase(Locale.ROOT) }
                     .toSet()
-                val stagedManagedPaths = filesToInstall
+                val stagedManagedPaths = payloadFiles
                     .filter { it.isManagedAssembly }
                     .map { it.relativePath.lowercase(Locale.ROOT) }
                     .toSet()
                 require(stagedManagedPaths == expectedManagedPaths) {
                     "AUMODのmanaged-library宣言と実際のDLL一覧が一致しません"
                 }
+                payloadFiles
+            } else {
+                prepared.files
             }
             val root = resolveStorageRoot()
             val gameFolder = ensureDirectory(root, AMONG_US_PACKAGE)
