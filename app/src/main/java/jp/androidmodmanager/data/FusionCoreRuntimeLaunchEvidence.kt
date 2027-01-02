@@ -123,11 +123,13 @@ internal object FusionCoreRuntimeLaunchEvidenceAnalyzer {
             )
         }
 
+        val nativeLibraryLinkFailure = first("FUSION_NATIVE_LIBRARY_LINK_FAILED")
         val nativeRoutingFailure = first("FUSION_NATIVE_ROUTING_FAILED")
-        if (nativeRoutingFailure != null) {
+        if (nativeLibraryLinkFailure != null || nativeRoutingFailure != null) {
+            val failureDetail = nativeLibraryLinkFailure?.detail ?: nativeRoutingFailure?.detail.orEmpty()
             return result(
                 FusionCoreRuntimeEvidenceState.FUSION_NATIVE_ROUTING_FAILED,
-                "FusionCoreのNative Library routingを設定できませんでした（${nativeRoutingFailure.detail}）。symlink・native-overrides・Androidのhidden API制限を確認してください。",
+                "FusionCoreのNative Library routingを設定できませんでした（${failureDetail}）。対象.soファイル、native-overrides、symlink権限、Androidのhidden API制限を確認してください。",
                 request.sessionId,
                 sessionEvents.size
             )
