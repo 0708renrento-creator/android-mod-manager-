@@ -313,7 +313,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
         scope.launch {
             when (runtimeHost.launchAmongUs()) {
                 FusionCoreRuntimeLaunchResult.STARTED ->
-                    snackbar.showSnackbar("内蔵FusionCoreランタイムの起動処理を開始しました。ゲーム内MODロードは実機確認が必要です。")
+                    snackbar.showSnackbar("Androidが内蔵Bootstrap Activityの起動要求を受理しました。BepInExとChainloaderの完了はログ診断で確認してください。")
                 FusionCoreRuntimeLaunchResult.GAME_NOT_INSTALLED ->
                     snackbar.showSnackbar("Android版Among Usがインストールされていません。")
                 FusionCoreRuntimeLaunchResult.DEVICE_ABI_UNSUPPORTED ->
@@ -1377,7 +1377,7 @@ private fun FusionCoreRuntimeReportCard(
                 }
             }
             Text(
-                "手順：FusionCoreを開く → Among Usを選択して起動 → ゲームの起動後にこの画面へ戻る →「ログを確認」。",
+                "内蔵経路の確認：上の「内蔵ランタイムでAmong Usを起動」を押す → ゲーム起動後にこの画面へ戻る →「ログを確認」。外部FusionCoreの場合は、FusionCoreからAmong Usを起動して同じようにログを確認します。",
                 color = Color(0xFFFFD58A),
                 style = MaterialTheme.typography.bodySmall
             )
