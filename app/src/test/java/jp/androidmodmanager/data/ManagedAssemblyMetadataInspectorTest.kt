@@ -2,6 +2,7 @@ package jp.androidmodmanager.data
 
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,6 +25,13 @@ class ManagedAssemblyMetadataInspectorTest {
             listOf("2.0.0.0", "2.5.0.0"),
             evidence.assemblyReferences.map { it.version }
         )
+        val fullPublicKey = ByteArray(64) { (it + 1).toByte() }
+        val expectedToken = MessageDigest.getInstance("SHA-1").digest(fullPublicKey)
+            .takeLast(8).reversed()
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        assertEquals(expectedToken, evidence.assemblyReferences.first().publicKeyOrToken)
+        assertEquals(16, evidence.assemblyReferences.first().publicKeyOrToken?.length)
+        assertEquals(null, evidence.assemblyReferences.last().publicKeyOrToken)
         assertTrue(evidence.assemblyReferences.all { it.culture == "neutral" })
     }
 
@@ -100,6 +108,10 @@ class ManagedAssemblyMetadataInspectorTest {
         val targetFrameworkBlobIndex = blobs.size()
         blobs.writeCompressed(attributeBlob.size)
         blobs.write(attributeBlob)
+        val fullPublicKey = ByteArray(64) { (it + 1).toByte() }
+        val publicKeyBlobIndex = blobs.size()
+        blobs.writeCompressed(fullPublicKey.size)
+        blobs.write(fullPublicKey)
 
         val tables = ByteArrayOutputStream().apply {
             writeU32(0) // Reserved
@@ -151,8 +163,8 @@ class ManagedAssemblyMetadataInspectorTest {
             writeU16(assemblyName)
             writeU16(0)
 
-            // AssemblyRef rows: actual name and version columns
-            writeAssemblyRef(2, 0, 0, 0, bepinexName)
+            // AssemblyRef rows: actual name, version and public-key metadata
+            writeAssemblyRef(2, 0, 0, 0, bepinexName, flags = 1, keyBlobIndex = publicKeyBlobIndex)
             writeAssemblyRef(2, 5, 0, 0, harmonyName)
         }.toByteArray()
 
@@ -199,14 +211,16 @@ class ManagedAssemblyMetadataInspectorTest {
         minor: Int,
         build: Int,
         revision: Int,
-        nameIndex: Int
+        nameIndex: Int,
+        flags: Int = 0,
+        keyBlobIndex: Int = 0
     ) {
         writeU16(major)
         writeU16(minor)
         writeU16(build)
         writeU16(revision)
-        writeU32(0)
-        writeU16(0)
+        writeU32(flags)
+        writeU16(keyBlobIndex)
         writeU16(nameIndex)
         writeU16(0)
         writeU16(0)
