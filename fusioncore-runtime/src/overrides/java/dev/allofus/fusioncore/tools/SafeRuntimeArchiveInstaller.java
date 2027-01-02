@@ -53,10 +53,12 @@ public final class SafeRuntimeArchiveInstaller {
             for (int i = 0; i < count; i++) {
                 String relative = input.readUTF();
                 long expectedSize = input.readLong();
-                input.readLong(); // CRC is retained as evidence; size checks stay cheap on each launch.
-                if (expectedSize < 0L) return false;
+                long expectedCrc = input.readLong();
+                if (expectedSize < 0L || expectedCrc < -1L) return false;
                 File target = resolveInside(outputFolder, relative, root);
-                if (!target.isFile() || target.length() != expectedSize) return false;
+                if (Files.isSymbolicLink(target.toPath()) || !target.isFile()
+                        || target.length() != expectedSize) return false;
+                if (expectedCrc >= 0L && crcFile(target) != expectedCrc) return false;
             }
             return input.read() == -1;
         } catch (Exception ignored) {
@@ -242,6 +244,18 @@ public final class SafeRuntimeArchiveInstaller {
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    private static long crcFile(File file) throws IOException {
+        CRC32 crc = new CRC32();
+        byte[] buffer = new byte[BUFFER_SIZE];
+        try (java.io.FileInputStream input = new java.io.FileInputStream(file)) {
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                crc.update(buffer, 0, count);
+            }
+        }
+        return crc.getValue();
     }
 
     private static void copyVerified(File source, File destination, long expectedSize, long expectedCrc)

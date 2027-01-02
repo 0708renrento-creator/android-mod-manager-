@@ -72,6 +72,29 @@ public class SafeRuntimeArchiveInstallerTest {
     }
 
     @Test
+    public void repairsSameSizeCorruptionEvenWhenManifestAndLengthMatch() throws Exception {
+        File output = new File(temporary.getRoot(), "dotnet");
+        byte[] archive = zip("host/fxr/runtime.dll", "runtime");
+        byte[] hash = sha256(archive);
+        String marker = ".fusioncore-dotnet-arm64.zip.manifest";
+        SafeRuntimeArchiveInstaller.install(
+                new ByteArrayInputStream(archive), output, null, marker, hash
+        );
+
+        File runtime = new File(output, "host/fxr/runtime.dll");
+        Files.write(runtime.toPath(), "corrupt".getBytes(StandardCharsets.UTF_8));
+        assertEquals(7L, runtime.length());
+        assertFalse(SafeRuntimeArchiveInstaller.isInstalled(output, marker, hash));
+
+        SafeRuntimeArchiveInstaller.install(
+                new ByteArrayInputStream(archive), output, null, marker, hash
+        );
+
+        assertEquals("runtime", read(runtime));
+        assertTrue(SafeRuntimeArchiveInstaller.isInstalled(output, marker, hash));
+    }
+
+    @Test
     public void rejectsZipTraversalWithoutWritingOutsideOutput() throws Exception {
         File output = new File(temporary.getRoot(), "BepInEx");
         File existing = new File(output, "plugins/keep.dll");

@@ -5,10 +5,7 @@ import android.os.Environment
 import android.os.StatFs
 import java.io.File
 import java.io.FileOutputStream
-import java.security.MessageDigest
-import java.util.LinkedHashMap
 import java.util.Properties
-import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -134,11 +131,7 @@ internal object FusionCoreRuntimeStorageAnalyzer {
  */
 internal object FusionCoreRuntimeStoragePreflight {
     private const val RUNTIME_METADATA_ASSET = "fusioncore-runtime-storage.properties"
-    private data class AssetInventory(
-        val totalBytes: Long,
-        val fingerprint: ByteArray,
-        val expectedFiles: Map<String, Long>
-    )
+    private data class AssetInventory(val totalBytes: Long)
     private data class RuntimeArchiveSizes(
         val bepinexBytes: Long,
         val dotnetBytes: Long,
@@ -194,7 +187,10 @@ internal object FusionCoreRuntimeStoragePreflight {
         }
 
         val assetCache = File(gameRoot, "Assets")
-        val cacheMatches = isCompleteAssetCache(assetCache, inventory)
+        val cacheMatches = dev.allofus.fusioncore.tools.SafeUnityAssetCache.isCacheComplete(
+            apkPaths.map(::File),
+            assetCache
+        )
         return FusionCoreRuntimeStorageAnalyzer.analyze(
             FusionCoreRuntimeStorageEvidence(
                 externalMounted = externalMounted,
@@ -256,8 +252,6 @@ internal object FusionCoreRuntimeStoragePreflight {
 
     private fun inspectAssets(apkPaths: List<String>): AssetInventory? {
         if (apkPaths.isEmpty()) return null
-        val digest = MessageDigest.getInstance("SHA-256")
-        val expectedFiles = LinkedHashMap<String, Long>()
         var totalBytes = 0L
         var foundApk = false
 
@@ -275,37 +269,13 @@ internal object FusionCoreRuntimeStoragePreflight {
                     totalBytes += entry.size
                     val relative = entry.name.removePrefix("assets/")
                     if (!isSafeRelativePath(relative)) return null
-                    expectedFiles[relative] = entry.size
-                    val record = entry.name + "\u0000" + entry.size + ":" + entry.crc + "\u0000"
-                    digest.update(record.toByteArray(Charsets.UTF_8))
                 }
             }
         }
-        return if (foundApk && expectedFiles.isNotEmpty()) {
-            AssetInventory(totalBytes, digest.digest(), expectedFiles)
+        return if (foundApk && totalBytes >= 0L) {
+            AssetInventory(totalBytes)
         } else {
             null
-        }
-    }
-
-    private fun isCompleteAssetCache(assetRoot: File, inventory: AssetInventory): Boolean {
-        if (Files.isSymbolicLink(assetRoot.toPath())) return false
-        val marker = File(assetRoot, ".fusion_copied")
-        if (Files.isSymbolicLink(marker.toPath()) || !marker.isFile ||
-            marker.length() != inventory.fingerprint.size.toLong()
-        ) return false
-        val actualFingerprint = runCatching { marker.readBytes() }.getOrNull() ?: return false
-        if (!MessageDigest.isEqual(inventory.fingerprint, actualFingerprint)) return false
-
-        val canonicalRoot = runCatching { assetRoot.canonicalPath + File.separator }.getOrNull()
-            ?: return false
-        return inventory.expectedFiles.all { (relative, expectedSize) ->
-            runCatching {
-                val target = File(assetRoot, relative)
-                target.canonicalPath.startsWith(canonicalRoot) &&
-                    target.isFile &&
-                    target.length() == expectedSize
-            }.getOrDefault(false)
         }
     }
 

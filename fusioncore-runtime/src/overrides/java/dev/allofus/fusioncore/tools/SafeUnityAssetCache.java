@@ -31,6 +31,23 @@ public final class SafeUnityAssetCache {
 
     private SafeUnityAssetCache() {}
 
+    public static boolean isCacheComplete(List<File> apkFiles, File outputFolder) {
+        try {
+            if (apkFiles == null || outputFolder == null) return false;
+            List<File> apks = new ArrayList<>();
+            for (File apk : apkFiles) {
+                if (apk == null || !apk.isFile()) return false;
+                if (!apks.contains(apk)) apks.add(apk);
+            }
+            if (apks.isEmpty()) return false;
+            File output = outputFolder.getAbsoluteFile();
+            if (Files.isSymbolicLink(output.toPath())) return false;
+            return isCompleteCache(output, apks, hashAssets(apks));
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     public static void copyAssets(List<File> apkFiles, File outputFolder) throws IOException {
         if (outputFolder == null) throw new IOException("Unity asset output folder is null");
         List<File> apks = new ArrayList<>();
@@ -196,15 +213,20 @@ public final class SafeUnityAssetCache {
     private static boolean isCompleteCache(File output, List<File> apks, byte[] fingerprint) {
         try {
             File marker = new File(output, MARKER);
-            if (!output.isDirectory() || !marker.isFile() || marker.length() != fingerprint.length) return false;
+            if (Files.isSymbolicLink(output.toPath()) || Files.isSymbolicLink(marker.toPath())
+                    || !output.isDirectory() || !marker.isFile()
+                    || marker.length() != fingerprint.length) return false;
             byte[] actual = Files.readAllBytes(marker.toPath());
             if (!MessageDigest.isEqual(fingerprint, actual)) return false;
 
-            Map<String, Long> expected = expectedFinalAssetSizes(apks);
+            Map<String, AssetFingerprint> expected = expectedFinalAssetFingerprints(apks);
             String root = output.getCanonicalPath() + File.separator;
-            for (Map.Entry<String, Long> item : expected.entrySet()) {
+            for (Map.Entry<String, AssetFingerprint> item : expected.entrySet()) {
                 File target = resolveInside(output, item.getKey(), root);
-                if (!target.isFile() || target.length() != item.getValue()) return false;
+                AssetFingerprint expectedFile = item.getValue();
+                if (Files.isSymbolicLink(target.toPath()) || !target.isFile()
+                        || target.length() != expectedFile.size
+                        || crcFile(target) != expectedFile.crc) return false;
             }
             return true;
         } catch (Exception ignored) {
@@ -212,8 +234,8 @@ public final class SafeUnityAssetCache {
         }
     }
 
-    private static Map<String, Long> expectedFinalAssetSizes(List<File> apks) throws IOException {
-        Map<String, Long> expected = new LinkedHashMap<>();
+    private static Map<String, AssetFingerprint> expectedFinalAssetFingerprints(List<File> apks) throws IOException {
+        Map<String, AssetFingerprint> expected = new LinkedHashMap<>();
         for (File apk : apks) {
             try (ZipFile zip = new ZipFile(apk)) {
                 Enumeration<? extends ZipEntry> entries = zip.entries();
@@ -221,15 +243,39 @@ public final class SafeUnityAssetCache {
                     ZipEntry entry = entries.nextElement();
                     String name = entry.getName();
                     if (entry.isDirectory() || name == null || !name.startsWith("assets/")) continue;
-                    if (entry.getSize() < 0L) throw new IOException("Unknown Unity asset size: " + name);
+                    if (entry.getSize() < 0L || entry.getCrc() < 0L) {
+                        throw new IOException("Unknown Unity asset integrity metadata: " + name);
+                    }
                     String relative = name.substring("assets/".length());
                     validateRelativePath(relative);
-                    expected.put(relative, entry.getSize());
+                    expected.put(relative, new AssetFingerprint(entry.getSize(), entry.getCrc()));
                 }
             }
         }
         if (expected.isEmpty()) throw new IOException("No Unity assets were found in the game APKs");
         return expected;
+    }
+
+    private static long crcFile(File file) throws IOException {
+        CRC32 crc = new CRC32();
+        byte[] buffer = new byte[BUFFER_SIZE];
+        try (FileInputStream input = new FileInputStream(file)) {
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                crc.update(buffer, 0, count);
+            }
+        }
+        return crc.getValue();
+    }
+
+    private static final class AssetFingerprint {
+        final long size;
+        final long crc;
+
+        AssetFingerprint(long size, long crc) {
+            this.size = size;
+            this.crc = crc;
+        }
     }
 
     private static byte[] hashAssets(List<File> apks) throws IOException {

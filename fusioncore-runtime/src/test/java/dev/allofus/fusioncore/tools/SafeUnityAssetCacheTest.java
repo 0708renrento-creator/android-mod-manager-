@@ -46,6 +46,24 @@ public class SafeUnityAssetCacheTest {
     }
 
     @Test
+    public void repairsSameSizeCorruptionEvenWhenMarkerAndFileLengthMatch() throws Exception {
+        File apk = createApk("game.apk", "assets/bin/Data/globalgamemanagers", "game-data");
+        File output = new File(temporary.getRoot(), "FusionCore/Assets");
+        SafeUnityAssetCache.copyAssets(List.of(apk), output);
+
+        File copied = new File(output, "bin/Data/globalgamemanagers");
+        Files.write(copied.toPath(), "evil-data".getBytes(StandardCharsets.UTF_8));
+        assertEquals(9L, copied.length());
+        assertTrue(new File(output, ".fusion_copied").isFile());
+        assertFalse(SafeUnityAssetCache.isCacheComplete(List.of(apk), output));
+
+        SafeUnityAssetCache.copyAssets(List.of(apk), output);
+
+        assertEquals("game-data", read(copied));
+        assertTrue(SafeUnityAssetCache.isCacheComplete(List.of(apk), output));
+    }
+
+    @Test
     public void failedUpdateDoesNotDeletePreviousCompleteAssets() throws Exception {
         File oldApk = createApk("old.apk", "assets/bin/Data/globalgamemanagers", "old-game-data");
         File output = new File(temporary.getRoot(), "FusionCore/Assets");
