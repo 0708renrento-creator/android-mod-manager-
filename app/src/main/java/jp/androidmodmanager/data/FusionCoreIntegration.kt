@@ -60,18 +60,15 @@ class FusionCoreIntegration(private val context: Context) {
             ?: error("選択したフォルダーを開けません")
         require(root.isDirectory) { "FusionCoreフォルダーを選択してください" }
 
-        val documentName = runCatching {
-            DocumentsContract.getTreeDocumentId(treeUri)
-                .substringAfter(':')
-                .trimEnd('/')
-                .substringAfterLast('/')
+        val documentId = runCatching {
+            DocumentsContract.getTreeDocumentId(treeUri).replace('\\\\', '/').trimEnd('/')
         }.getOrNull()
 
-        val isFusionCoreRoot =
-            root.name.equals(FUSION_CORE_FOLDER, ignoreCase = true) ||
-                documentName.equals(FUSION_CORE_FOLDER, ignoreCase = true)
-        require(isFusionCoreRoot) {
-            "Android内部ストレージ内の「FusionCore」フォルダーを選択してください"
+        val isPrimaryFusionCoreRoot =
+            root.name.equals(FUSION_CORE_FOLDER, ignoreCase = true) &&
+                documentId.equals("primary:$FUSION_CORE_FOLDER", ignoreCase = true)
+        require(isPrimaryFusionCoreRoot && root.canWrite()) {
+            "Android内部ストレージ直下の「FusionCore」フォルダーを選択し、書き込み権限を許可してください"
         }
 
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
