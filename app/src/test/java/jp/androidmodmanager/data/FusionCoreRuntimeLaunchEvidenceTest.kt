@@ -207,6 +207,7 @@ class FusionCoreRuntimeLaunchEvidenceTest {
 
     private fun fullGameEvents() = bootstrapEvents() +
         event("GAME_INSTRUMENTATION_INSTALLED", 10_220L) +
+        event("GAME_APPLICATION_INITIALIZED", 10_230L, "com.innersloth.spacemafia.GameApplication") +
         event("GAME_ACTIVITY_PREPARED", 10_250L, "com.innersloth.spacemafia.UnityPlayerActivity") +
         event("GAME_ACTIVITY_CREATED", 10_300L, "com.innersloth.spacemafia.UnityPlayerActivity") +
         event("GAME_ACTIVITY_RESUMED", 10_400L, "com.innersloth.spacemafia.UnityPlayerActivity")
