@@ -13,6 +13,7 @@ val prepareFusionCoreJavaSources = tasks.register<Sync>("prepareFusionCoreJavaSo
             "dev/allofus/fusioncore/SelectorActivity.java",
             "dev/allofus/fusioncore/GameSettingsActivity.java",
             "dev/allofus/fusioncore/tools/CrashDetector.java",
+            "dev/allofus/fusioncore/tools/NativeLibraryManager.java",
             "dev/allofus/fusioncore/StubActivity.java",
             "dev/allofus/fusioncore/SecondaryStubActivity.java",
             "dev/allofus/fusioncore/hooks/GameRuntime.java",
