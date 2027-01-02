@@ -33,6 +33,7 @@ class ManagedAssemblyMetadataInspectorTest {
         assertEquals(16, evidence.assemblyReferences.first().publicKeyOrToken?.length)
         assertEquals(null, evidence.assemblyReferences.last().publicKeyOrToken)
         assertTrue(evidence.assemblyReferences.all { it.culture == "neutral" })
+        assertTrue(evidence.apiSurfaceComplete)
         assertTrue(evidence.typeReferences.any {
             it.fullName == "Sample.Api.Greeter" && it.assemblyName == "BepInEx.Unity.IL2CPP"
         })
