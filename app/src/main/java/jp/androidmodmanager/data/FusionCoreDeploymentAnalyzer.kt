@@ -50,14 +50,17 @@ object FusionCoreDeploymentAnalyzer {
             issues += CompatibilityIssue(DiagnosticLevel.WARNING, title, message, evidence)
         }
 
-        if (!file.fileType.equals("ZIP", ignoreCase = true)) {
-            blocking("ZIP形式ではありません", "FusionCoreのパッケージ導入にはZIPファイルが必要です。")
+        val isAumod = file.fileType.equals("AUMOD", ignoreCase = true)
+        if (!file.fileType.equals("ZIP", ignoreCase = true) && !isAumod) {
+            blocking("対応パッケージ形式ではありません", "FusionCoreへのパッケージ導入にはZIPまたは検証済みAUMODが必要です。")
         }
         if (metadata.fileId != file.id) {
             blocking("解析対象が一致しません", "ファイルと解析結果のIDが一致しないため、導入を停止しました。")
         }
-        if (!metadata.detectedFormat.equals("ZIP archive", ignoreCase = true)) {
-            unknown("ZIP解析形式を確認できません", "解析結果がZIPアーカイブとして記録されていません。")
+        val isExpectedPackageFormat = metadata.detectedFormat.equals("ZIP archive", ignoreCase = true) ||
+            (isAumod && metadata.detectedFormat.equals("AUMOD Android MOD package", ignoreCase = true))
+        if (!isExpectedPackageFormat) {
+            unknown("パッケージ解析形式を確認できません", "解析結果がZIPまたはAUMODパッケージとして記録されていません。")
         }
 
         val components = metadata.detectedComponents.lineSequence()
