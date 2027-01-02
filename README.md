@@ -283,3 +283,17 @@ A successful Chainloader log is not proof that every MOD feature works in-game. 
 - Debug builds use the separate `.phase23` application ID.
 
 **Phase 23 limitation:** this is a name-presence diagnostic, not a complete CLR binder or binary-compatibility proof. It does not yet compare overload signatures, method visibility, generic constraints, calling conventions, inherited/interface members, extension methods, type forwarders or runtime loader policy. A missing-name finding is therefore a review candidate, not an automatic install block or proof that a plugin cannot run.
+
+
+## Phase 24 — Managed CLR member signature compatibility
+
+- Extends bounded ECMA-335 metadata inspection to retain each MethodDef and Field row's normalized signature and cross-assembly visibility.
+- Decodes the common method signature forms used by ordinary plugin calls: calling convention, generic arity, instance/static marker, return type, parameter count and parameter types; decodes field signatures and common primitive, class/value type, generic parameter, generic-instantiation, pointer, by-reference, SZ-array and ranked-array elements.
+- Resolves TypeDef and TypeRef coded tokens into assembly-qualified type identities so metadata row numbers from separate DLLs are not compared directly.
+- Compares MemberRef method / field signatures against the definitions found in FusionCore core, interop and plugin assemblies. Same-name overloads are checked individually, so another overload with a different argument type no longer counts as a match.
+- Reports same-name signature mismatches and members whose matching signature is not externally visible as separate API candidates. Findings remain diagnostics; they are not automatic installation blocks.
+- Treats function pointers, TypeSpec-based generic owners, unsupported elements, malformed signatures and incomplete inventories as unknown rather than a mismatch. The scanner tightens its completeness check so skipped TypeRef / TypeDef / MemberRef / method / field rows suppress absence claims.
+- Adds parser tests proving method signature extraction and analyzer regression tests for method overload mismatch, matching overload selection, unsupported reference signatures and field type mismatch.
+- No Room schema migration and no changes to install registry formats. Debug builds use the separate `jp.androidmodmanager.phase24` application ID to preserve Phase 23 and older installations.
+
+**Phase 24 limitation:** the decoder is intentionally a bounded subset of ECMA-335, not a complete CLR binder. It does not yet resolve inherited members, explicit interface implementations, full TypeSpec substitution, function pointers, custom modifiers involving TypeSpec, type forwarders, generic constraints, exact assembly binding policy or Unity/IL2CPP runtime rules. A matching static signature is stronger evidence than a matching name, but only a FusionCore launch log and in-game test on the target device can confirm that the MOD actually works.
