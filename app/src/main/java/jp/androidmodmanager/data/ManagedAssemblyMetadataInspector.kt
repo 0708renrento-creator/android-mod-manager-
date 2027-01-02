@@ -246,6 +246,7 @@ object ManagedAssemblyMetadataInspector {
 
         val result = linkedMapOf<String, StreamInfo>()
         repeat(streamCount) {
+            if (cursor.toLong() + 8 > root.toLong() + metadataSize) return null
             val relativeOffset = u32(bytes, cursor)?.toIntChecked() ?: return null
             val size = u32(bytes, cursor + 4)?.toIntChecked() ?: return null
             if (relativeOffset < 0 || size < 0 || relativeOffset.toLong() + size > metadataSize) return null
@@ -253,8 +254,10 @@ object ManagedAssemblyMetadataInspector {
             val nameStart = cursor
             var nameEnd = nameStart
             val nameLimit = minOf(bytes.size, nameStart + 32)
-            while (nameEnd < nameLimit && bytes[nameEnd].toInt() != 0) nameEnd++
-            if (nameEnd == nameLimit) return null
+            while (nameEnd < nameLimit && nameEnd.toLong() < root.toLong() + metadataSize &&
+                bytes[nameEnd].toInt() != 0
+            ) nameEnd++
+            if (nameEnd == nameLimit || nameEnd.toLong() >= root.toLong() + metadataSize) return null
             val name = String(bytes, nameStart, nameEnd - nameStart, StandardCharsets.US_ASCII)
             cursor = align4(nameEnd + 1)
             if (cursor > root + metadataSize || !rangeFits(bytes, cursor, 0)) return null
@@ -285,6 +288,7 @@ object ManagedAssemblyMetadataInspector {
         var cursor = start + 24
         for (table in 0 until 64) {
             if (((validMask ushr table) and 1L) != 0L) {
+                if (cursor.toLong() + 4 > end) return null
                 val count = u32(bytes, cursor)?.toIntChecked() ?: return null
                 if (count > MAX_TABLE_ROWS) return null
                 counts[table] = count
