@@ -573,14 +573,23 @@ class FusionCoreIntegration(private val context: Context) {
                 val expectedPaths = aumodInspection.manifest.files
                     .map { it.path.lowercase(Locale.ROOT) }
                     .toSet()
+                val aumodManifestPath = AumodPackageInspector.MANIFEST_NAME.lowercase(Locale.ROOT)
                 val stagedPayloadPaths = prepared.files
                     .map { it.relativePath.lowercase(Locale.ROOT) }
-                    .filterNot { it == AumodPackageInspector.MANIFEST_NAME.lowercase(Locale.ROOT) }
+                    .filterNot { it == aumodManifestPath }
                     .toSet()
+                require(prepared.files.count {
+                    it.relativePath.equals(AumodPackageInspector.MANIFEST_NAME, ignoreCase = true)
+                } == 1) {
+                    "AUMODのルートマニフェストが展開結果に正確に1件ありません"
+                }
+                val filesToInstall = prepared.files.filterNot {
+                    it.relativePath.equals(AumodPackageInspector.MANIFEST_NAME, ignoreCase = true)
+                }
                 require(stagedPayloadPaths == expectedPaths) {
                     "AUMODのマニフェストと展開したpayloadのファイル一覧が一致しません"
                 }
-                val stagedByPath = prepared.files.associateBy {
+                val stagedByPath = filesToInstall.associateBy {
                     it.relativePath.lowercase(Locale.ROOT)
                 }
                 aumodInspection.manifest.files.forEach { declaration ->
@@ -594,7 +603,7 @@ class FusionCoreIntegration(private val context: Context) {
                     .filter { it.role == "entrypoint" || it.role == "managed-library" }
                     .map { it.path.lowercase(Locale.ROOT) }
                     .toSet()
-                val stagedManagedPaths = prepared.files
+                val stagedManagedPaths = filesToInstall
                     .filter { it.isManagedAssembly }
                     .map { it.relativePath.lowercase(Locale.ROOT) }
                     .toSet()
@@ -620,7 +629,7 @@ class FusionCoreIntegration(private val context: Context) {
             val createdDirectories = mutableListOf<Pair<DocumentFile, String>>()
             var newlyInstalledFiles = 0
             try {
-                prepared.files.forEach { item ->
+                filesToInstall.forEach { item ->
                     val pathSegments = item.relativePath.split('/')
                     var destinationDirectory = packageFolder
                     var relativeDirectory = ""
@@ -659,7 +668,7 @@ class FusionCoreIntegration(private val context: Context) {
                     newlyInstalledFiles++
                 }
                 if (createdFiles.isNotEmpty()) {
-                    val preparedByPath = prepared.files.associateBy { it.relativePath }
+                    val preparedByPath = filesToInstall.associateBy { it.relativePath }
                     val managedFiles = createdFiles.map { (_, relativePath) ->
                         val item = preparedByPath[relativePath]
                             ?: error("導入記録に対応するZIPファイルがありません：$relativePath")
