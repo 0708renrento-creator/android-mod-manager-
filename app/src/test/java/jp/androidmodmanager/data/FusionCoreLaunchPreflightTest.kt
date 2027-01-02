@@ -57,6 +57,35 @@ class FusionCoreLaunchPreflightTest {
         assertTrue(r.warnings.any { it.contains("保存先") })
     }
 
+
+    @Test fun nonExportedBootstrapIsNeverAdvertisedAsDirectLaunch() {
+        val r = FusionCoreLaunchPreflightAnalyzer.analyze(evidence(
+            selectorActivityExported = true,
+            bootstrapActivityExported = false
+        ))
+        assertTrue(r.canOpenFusionCore)
+        assertTrue(r.isGameLaunchCandidate)
+        assertFalse(r.directBootstrapAvailable)
+        assertTrue(r.launchRouteSummary.contains("SelectorActivity"))
+        assertTrue(r.launchRouteSummary.contains("exported=false"))
+        assertTrue(r.warnings.any { it.contains("直接呼び出さず") })
+    }
+
+    @Test fun missingPublicSelectorBlocksExternalLaunch() {
+        val r = FusionCoreLaunchPreflightAnalyzer.analyze(evidence(selectorActivityExported = false))
+        assertEquals(FusionCoreLaunchPreflightLevel.BLOCKED, r.level)
+        assertFalse(r.canOpenFusionCore)
+        assertFalse(r.isGameLaunchCandidate)
+        assertTrue(r.blockers.any { it.contains("SelectorActivity") })
+    }
+
+    @Test fun unknownActivityVisibilityKeepsLaunchUnverified() {
+        val r = FusionCoreLaunchPreflightAnalyzer.analyze(evidence(selectorActivityExported = null))
+        assertEquals(FusionCoreLaunchPreflightLevel.UNKNOWN, r.level)
+        assertFalse(r.canOpenFusionCore)
+        assertFalse(r.isGameLaunchCandidate)
+    }
+
     @Test fun readsBaseAndSplitApkAbiEntriesWithoutExtractingFiles() {
         val root = tempDir()
         try {
@@ -100,10 +129,13 @@ class FusionCoreLaunchPreflightTest {
         gameIl2CppAbis: Set<String> = setOf("arm64-v8a"),
         gameApkScanComplete: Boolean = true,
         gameApkScanNote: String? = null,
-        storageRootConfigured: Boolean = true
+        storageRootConfigured: Boolean = true,
+        selectorActivityExported: Boolean? = true,
+        bootstrapActivityExported: Boolean? = false
     ) = FusionCoreLaunchPreflightEvidence(
         fusionCoreInstalled, fusionCoreLauncherAvailable, gameInstalled, gameLauncherAvailable,
-        androidApiLevel, deviceAbis, gameIl2CppAbis, gameApkScanComplete, gameApkScanNote, storageRootConfigured)
+        androidApiLevel, deviceAbis, gameIl2CppAbis, gameApkScanComplete, gameApkScanNote,
+        storageRootConfigured, selectorActivityExported, bootstrapActivityExported)
 
     private fun apk(root: File, name: String, entries: List<String>): File {
         val f = File(root, name)
