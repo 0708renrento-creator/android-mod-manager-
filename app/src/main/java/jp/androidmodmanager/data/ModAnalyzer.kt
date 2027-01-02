@@ -50,8 +50,30 @@ class ModAnalyzer(private val context: Context) {
 
         fun absorbAssemblyEvidence(bytes: ByteArray) {
             val evidence = ManagedAssemblyMetadataInspector.inspect(bytes)
-            evidence.targetFrameworkMonikers.forEach { components += "Assembly target framework: $it" }
-            evidence.referencedAssemblyNames.forEach { components += "Assembly reference: $it" }
+            if (evidence.metadataParsed) {
+                components += "Assembly metadata: ECMA-335 metadata parsed"
+                if (!evidence.assemblyName.isNullOrBlank()) {
+                    components += "Assembly identity: ${evidence.assemblyName}, Version=${evidence.assemblyVersion ?: "unknown"}"
+                }
+                evidence.targetFrameworkMonikers.forEach {
+                    components += "Assembly target framework: $it"
+                }
+                evidence.assemblyReferences.forEach { reference ->
+                    val token = reference.publicKeyOrToken?.let { ", PublicKeyOrToken=$it" }.orEmpty()
+                    components += "Assembly reference: ${reference.name}, Version=${reference.version}, " +
+                        "Culture=${reference.culture}$token"
+                }
+                evidence.diagnostics.forEach { components += "Assembly metadata note: $it" }
+            } else {
+                components += "Assembly metadata: string-only fallback"
+                evidence.targetFrameworkMonikers.forEach {
+                    components += "Assembly target framework string evidence: $it"
+                }
+                evidence.referencedAssemblyNames.forEach {
+                    components += "Assembly reference string evidence: $it"
+                }
+                evidence.diagnostics.forEach { warnings += it }
+            }
         }
 
         when (source.fileType) {
