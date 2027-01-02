@@ -276,13 +276,16 @@ class AumodBepInExEntrypointAnalyzerTest {
         val report = AumodBepInExEntrypointAnalyzer.analyzeMetadata(
             metadata("SampleMod", unresolvedSpec, listOf("Plugin"))
         )
-        assertEquals(AumodEntrypointStatus.BASE_TYPE_CHAIN_UNKNOWN, report.status)
+        // The resolver evaluates inherited BepInProcess metadata before the final
+        // BasePlugin-chain classification. If the base type cannot be resolved,
+        // the process filter is also unknown and must never be treated as a match.
+        assertEquals(AumodEntrypointStatus.PROCESS_FILTER_UNKNOWN, report.status)
 
         val missingLibrary = type("Plugin", "SharedLib.CustomBase", "SharedLib")
         val missing = AumodBepInExEntrypointAnalyzer.analyzeMetadata(
             metadata("SampleMod", missingLibrary, listOf("Plugin"))
         )
-        assertEquals(AumodEntrypointStatus.BASE_TYPE_CHAIN_UNKNOWN, missing.status)
+        assertEquals(AumodEntrypointStatus.PROCESS_FILTER_UNKNOWN, missing.status)
     }
 
     @Test
