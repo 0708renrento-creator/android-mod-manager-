@@ -15,7 +15,8 @@ val prepareFusionCoreJavaSources = tasks.register<Sync>("prepareFusionCoreJavaSo
             "dev/allofus/fusioncore/tools/CrashDetector.java",
             "dev/allofus/fusioncore/StubActivity.java",
             "dev/allofus/fusioncore/SecondaryStubActivity.java",
-            "dev/allofus/fusioncore/hooks/GameRuntime.java"
+            "dev/allofus/fusioncore/hooks/GameRuntime.java",
+            "dev/allofus/fusioncore/hooks/InstrumentationHooks.java"
         )
     }
     from(layout.projectDirectory.dir("src/overrides/java"))
