@@ -37,11 +37,11 @@ android {
         }
     }
 
-    // Keep the Phase 30 test app side-by-side with earlier phase builds. This avoids
+    // Keep the Phase 31 test app side-by-side with earlier phase builds. This avoids
     // uninstalling the old app when CI debug signing keys differ.
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".phase30"
+            applicationIdSuffix = ".phase31"
             versionNameSuffix = "-side-by-side"
         }
     }
