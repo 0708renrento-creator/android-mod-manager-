@@ -1297,10 +1297,11 @@ class FusionCoreIntegration(private val context: Context) {
                 output.write(buffer, 0, count)
             }
             val text = output.toByteArray().toString(Charsets.UTF_8)
-            return if (seeked || desiredOffset == 0L) {
+            val fullFileFitsLimit = declaredLength in 0L..maxBytes.toLong()
+            return if (seeked && declaredLength >= 0L || fullFileFitsLimit) {
                 text
             } else {
-                "[このストレージ提供元は末尾シーク非対応のため、先頭の最大 $maxBytes bytesを表示しています。]\n$text"
+                "[ファイルサイズまたは末尾位置を確認できないため、先頭の最大 $maxBytes bytesを表示しています。]\n$text"
             }
         }
     }
