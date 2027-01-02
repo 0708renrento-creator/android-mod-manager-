@@ -571,6 +571,16 @@ class FusionCoreIntegration(private val context: Context) {
                 require(stagedPayloadPaths == expectedPaths) {
                     "AUMODのマニフェストと展開したpayloadのファイル一覧が一致しません"
                 }
+                val stagedByPath = prepared.files.associateBy {
+                    it.relativePath.lowercase(Locale.ROOT)
+                }
+                aumodInspection.manifest.files.forEach { declaration ->
+                    val staged = stagedByPath[declaration.path.lowercase(Locale.ROOT)]
+                        ?: error("AUMODの宣言ファイルがstage結果にありません：${declaration.path}")
+                    require(staged.sha256.equals(declaration.sha256, ignoreCase = true)) {
+                        "stage後のpayload SHA-256がmanifestと一致しません：${declaration.path}"
+                    }
+                }
                 val expectedManagedPaths = aumodInspection.manifest.files
                     .filter { it.role == "entrypoint" || it.role == "managed-library" }
                     .map { it.path.lowercase(Locale.ROOT) }
