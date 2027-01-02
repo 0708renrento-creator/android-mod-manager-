@@ -9,7 +9,7 @@ MODのコピー完了と、ゲーム内ローダーの起動完了を同じ状�
 1. 起動要求を記録する。端末ABI、Among Us APKのarm64-v8a、ストレージ権限などの事前条件を確認する。
 2. Androidに内部Bootstrap Activityの起動要求を送る。startActivity()が例外なく戻った段階は「Activity起動要求受理」であり、ゲームまたはFusionCoreが起動したという意味ではない。
 3. 選択されたBepInEx LogOutput.logの最終更新時刻を取得し、要求受理時刻より古いログを今回の起動証拠として扱わない。SAFプロバイダーが更新時刻を返さない場合は判定不能とする。
-4. 今回の起動要求後にログが更新され、さらにChainloader startup completeが確認できた場合に限り、Chainloader完了のログ証拠として表示する。
+4. 今回の起動要求後にログが更新され、同じ最新ログ区間にChainloader initializedとChainloader startup completeの両方が確認できた場合に限り、Chainloader完了のログ証拠として表示する。過去の完了行だけが残っている場合は完了扱いにしない。
 
 SAFの更新時刻はファイルシステムやプロバイダーにより精度が異なるため、1.5秒の許容差を設ける。この照合はログ時刻と記録内容を使った相関であり、FusionCore内部からの暗号学的ハンドシェイクではない。古いログを今回の起動結果と誤認しないための診断である。
 
