@@ -1377,6 +1377,38 @@ private fun FusionCoreAssemblyCompatibilityCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(report.details, color = muted, style = MaterialTheme.typography.bodySmall)
+                    report.snrReadiness?.let { snr ->
+                        HorizontalDivider(color = Color(0xFF2B3852))
+                        Text("SuperNewRoles × FusionCore 直接起動チェック", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            snr.status,
+                            color = if (snr.staticChecksPassed) Color(0xFF7DD6C1) else Color(0xFFFFD58A),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(snr.details, color = muted, style = MaterialTheme.typography.bodySmall)
+                        if (snr.pluginFiles.isNotEmpty()) {
+                            Text(
+                                "検出DLL：" + snr.pluginFiles.joinToString(" / "),
+                                color = muted,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        if (snr.missingRuntimeAssemblies.isNotEmpty()) {
+                            Text(
+                                "ローダー未検出候補：" + snr.missingRuntimeAssemblies.joinToString(" / "),
+                                color = Color(0xFFFFD58A),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        snr.notes.forEach { note ->
+                            Text("• " + note, color = muted, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Text(
+                            "この診断は静的検査です。FusionCoreからの起動・SNRのロード・ゲーム内機能の成功は実機ログで確認してください。",
+                            color = Color(0xFFFFD58A),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
                     if (report.searchedFolders.isNotEmpty()) {
                         Text("確認フォルダー：" + report.searchedFolders.joinToString(" / "), color = muted, style = MaterialTheme.typography.labelSmall)
                     }
