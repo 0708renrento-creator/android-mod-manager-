@@ -13,7 +13,8 @@ internal data class FusionCoreManagedInstall(
     val rootPath: String,
     val displayName: String,
     val installedAt: Long,
-    val files: List<FusionCoreManagedFile>
+    val files: List<FusionCoreManagedFile>,
+    val modSnapshot: FusionCoreModSnapshot? = null
 )
 
 data class FusionCoreInstalledPlugin(
@@ -32,7 +33,8 @@ data class FusionCoreInstalledPlugin(
  * The index never treats a discovered DLL or directory as owned merely because it exists.
  */
 internal object FusionCoreInstallRegistry {
-    private const val FORMAT_VERSION = 1
+    private const val FORMAT_VERSION = 2
+    private val SUPPORTED_FORMAT_VERSIONS = setOf(1, 2)
 
     fun isSafeRelativePath(value: String): Boolean {
         if (value.isBlank() || value.length > 512 || value.startsWith('/') || '\\' in value) return false
@@ -55,7 +57,8 @@ internal object FusionCoreInstallRegistry {
         rootPath: String,
         displayName: String,
         newFiles: List<FusionCoreManagedFile>,
-        installedAt: Long
+        installedAt: Long,
+        modSnapshot: FusionCoreModSnapshot? = null
     ): List<FusionCoreManagedInstall> {
         require(isSafeRootPath(rootPath)) { "管理対象の保存先パスが不正です" }
         require(displayName.isNotBlank() && displayName.length <= 240) { "MOD名が不正です" }
@@ -79,11 +82,13 @@ internal object FusionCoreInstallRegistry {
             mergedFiles[file.relativePath] = file.copy(sha256 = file.sha256.lowercase())
         }
 
+        modSnapshot?.let(::validateSnapshot)
         val updated = FusionCoreManagedInstall(
             rootPath = rootPath,
             displayName = displayName,
             installedAt = current?.installedAt ?: installedAt,
-            files = mergedFiles.values.toList()
+            files = mergedFiles.values.toList(),
+            modSnapshot = modSnapshot ?: current?.modSnapshot
         )
         return existing.filterNot { it.rootPath == rootPath } + updated
     }
@@ -106,13 +111,13 @@ internal object FusionCoreInstallRegistry {
                         .put("sizeBytes", file.sizeBytes)
                 )
             }
-            records.put(
-                JSONObject()
-                    .put("rootPath", install.rootPath)
-                    .put("displayName", install.displayName)
-                    .put("installedAt", install.installedAt)
-                    .put("files", files)
-            )
+            val record = JSONObject()
+                .put("rootPath", install.rootPath)
+                .put("displayName", install.displayName)
+                .put("installedAt", install.installedAt)
+                .put("files", files)
+            install.modSnapshot?.let { record.put("mod", snapshotToJson(it)) }
+            records.put(record)
         }
         return JSONObject()
             .put("version", FORMAT_VERSION)
@@ -120,22 +125,19 @@ internal object FusionCoreInstallRegistry {
             .toString()
     }
 
-    /**
-     * Invalid or obsolete data fails closed: callers see no removable items rather than trusting
-     * malformed ownership information.
-     */
     fun decode(raw: String?): List<FusionCoreManagedInstall> =
         decodeOrNull(raw) ?: emptyList()
 
     /**
-     * Returns null for corrupt or unsupported data, but an empty list for a valid empty index.
-     * Callers that are about to update the registry must distinguish these cases.
+     * Version 1 ownership records are accepted and preserved. Their MOD metadata is unknown,
+     * but their recorded paths and hashes remain available for safe uninstall.
      */
     fun decodeOrNull(raw: String?): List<FusionCoreManagedInstall>? {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
             val root = JSONObject(raw)
-            require(root.optInt("version", -1) == FORMAT_VERSION)
+            val version = root.optInt("version", -1)
+            require(version in SUPPORTED_FORMAT_VERSIONS)
             val records = root.getJSONArray("installs")
             val decoded = mutableListOf<FusionCoreManagedInstall>()
             val seenRoots = mutableSetOf<String>()
@@ -161,14 +163,77 @@ internal object FusionCoreInstallRegistry {
                         add(FusionCoreManagedFile(path, hash, size))
                     }
                 }
+                val modSnapshot = if (version >= 2 && record.has("mod") && !record.isNull("mod")) {
+                    snapshotFromJson(record.getJSONObject("mod"))
+                } else {
+                    null
+                }
                 decoded += FusionCoreManagedInstall(
                     rootPath = rootPath,
                     displayName = displayName,
                     installedAt = record.optLong("installedAt", 0L).coerceAtLeast(0L),
-                    files = files
+                    files = files,
+                    modSnapshot = modSnapshot
                 )
             }
             decoded
         }.getOrNull()
+    }
+
+    private fun snapshotToJson(snapshot: FusionCoreModSnapshot): JSONObject {
+        validateSnapshot(snapshot)
+        val conflicts = JSONArray()
+        snapshot.conflicts.forEach(conflicts::put)
+        val dllNames = JSONArray()
+        snapshot.dllNames.forEach(dllNames::put)
+        return JSONObject()
+            .put("modId", snapshot.modId ?: JSONObject.NULL)
+            .put("modName", snapshot.modName ?: JSONObject.NULL)
+            .put("version", snapshot.version ?: JSONObject.NULL)
+            .put("gameVersion", snapshot.gameVersion ?: JSONObject.NULL)
+            .put("loader", snapshot.loader ?: JSONObject.NULL)
+            .put("dependenciesJson", snapshot.dependenciesJson)
+            .put("conflicts", conflicts)
+            .put("dllNames", dllNames)
+    }
+
+    private fun snapshotFromJson(json: JSONObject): FusionCoreModSnapshot {
+        fun optionalText(key: String): String? =
+            if (json.isNull(key)) null else json.optString(key).takeIf(String::isNotBlank)
+        val dependencies = if (json.isNull("dependenciesJson")) "[]" else json.getString("dependenciesJson")
+        val conflictsJson = json.optJSONArray("conflicts") ?: JSONArray()
+        val dllNamesJson = json.optJSONArray("dllNames") ?: JSONArray()
+        require(conflictsJson.length() <= 200 && dllNamesJson.length() <= 100)
+        val snapshot = FusionCoreModSnapshot(
+            modId = optionalText("modId"),
+            modName = optionalText("modName"),
+            version = optionalText("version"),
+            gameVersion = optionalText("gameVersion"),
+            loader = optionalText("loader"),
+            dependenciesJson = dependencies,
+            conflicts = buildList {
+                for (index in 0 until conflictsJson.length()) add(conflictsJson.getString(index))
+            },
+            dllNames = buildList {
+                for (index in 0 until dllNamesJson.length()) add(dllNamesJson.getString(index))
+            }
+        )
+        validateSnapshot(snapshot)
+        return snapshot
+    }
+
+    private fun validateSnapshot(snapshot: FusionCoreModSnapshot) {
+        listOf(snapshot.modId, snapshot.modName, snapshot.version, snapshot.gameVersion, snapshot.loader)
+            .filterNotNull()
+            .forEach { value ->
+                require(value.length <= 300 && value.none { it.isISOControl() })
+            }
+        require(snapshot.dependenciesJson.length <= 64 * 1024)
+        require(snapshot.conflicts.size <= 200)
+        snapshot.conflicts.forEach { require(it.isNotBlank() && it.length <= 150 && it.none { ch -> ch.isISOControl() }) }
+        require(snapshot.dllNames.size <= 100)
+        snapshot.dllNames.forEach {
+            require(it.isNotBlank() && it.length <= 255 && '/' !in it && '\\' !in it && it.none { ch -> ch.isISOControl() })
+        }
     }
 }

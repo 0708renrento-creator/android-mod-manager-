@@ -81,4 +81,40 @@ class FusionCoreInstallRegistryTest {
             }.isFailure
         )
     }
+
+    @Test
+    fun versionTwoSnapshotRoundTripsAndMerges() {
+        val snapshot = FusionCoreModSnapshot(
+            modId = "sample.mod",
+            modName = "Sample",
+            version = "1.2.0",
+            gameVersion = "2026.1",
+            loader = "BepInEx",
+            dependenciesJson = """[{"name":"CoreLib","version":">=1.0.0"}]""",
+            conflicts = listOf("OtherMod"),
+            dllNames = listOf("Plugin.dll")
+        )
+        val firstFile = FusionCoreManagedFile("Owned/Plugin.dll", "a".repeat(64), 100L)
+        val first = FusionCoreInstallRegistry.merge(
+            emptyList(), "Owned", "Sample.zip", listOf(firstFile), 10L, snapshot
+        )
+        val encoded = FusionCoreInstallRegistry.encode(first)
+        val decoded = FusionCoreInstallRegistry.decodeOrNull(encoded)
+        assertEquals(snapshot, decoded?.single()?.modSnapshot)
+        assertEquals(first, decoded)
+    }
+
+    @Test
+    fun readsLegacyVersionOneRecordsAndKeepsOwnershipInformation() {
+        val legacyHash = "a".repeat(64)
+        val legacy = """{"version":1,"installs":[{"rootPath":"OldMod","displayName":"OldMod.zip","installedAt":7,"files":[{"path":"OldMod/Plugin.dll","sha256":"$legacyHash","sizeBytes":10}]}]}"""
+        val decoded = FusionCoreInstallRegistry.decodeOrNull(legacy)
+        assertEquals(1, decoded?.size)
+        assertEquals("OldMod/Plugin.dll", decoded?.single()?.files?.single()?.relativePath)
+        assertEquals(null, decoded?.single()?.modSnapshot)
+        val upgraded = FusionCoreInstallRegistry.encode(decoded!!)
+        assertTrue(upgraded.contains("\"version\":2"))
+        assertEquals(decoded, FusionCoreInstallRegistry.decodeOrNull(upgraded))
+    }
+
 }
