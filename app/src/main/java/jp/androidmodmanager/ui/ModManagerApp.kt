@@ -52,6 +52,8 @@ import jp.androidmodmanager.data.FusionCoreDeploymentAnalyzer
 import jp.androidmodmanager.data.FusionCoreDeploymentPreflight
 import jp.androidmodmanager.data.FusionCoreInstalledPlugin
 import jp.androidmodmanager.data.FusionCoreStatus
+import jp.androidmodmanager.data.FusionCoreLaunchPreflightLevel
+import jp.androidmodmanager.data.FusionCoreLaunchPreflightReport
 import jp.androidmodmanager.data.FusionCoreRuntimeReport
 import jp.androidmodmanager.data.FusionCoreAssemblyCompatibilityReport
 import jp.androidmodmanager.data.ImportedFile
@@ -100,6 +102,8 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
     var gameStatus by remember { mutableStateOf(GameIntegration(context).checkInstalled()) }
     var starlightStatus by remember { mutableStateOf(GameIntegration(context).checkStarlightInstalled()) }
     var fusionCoreStatus by remember { mutableStateOf(FusionCoreIntegration(context).checkStatus()) }
+    var fusionLaunchPreflight by remember { mutableStateOf<FusionCoreLaunchPreflightReport?>(null) }
+    var fusionLaunchPreflightLoading by remember { mutableStateOf(false) }
     var pendingFusionInstall by remember { mutableStateOf<Pair<ImportedFile, ModMetadata>?>(null) }
     var pendingFusionPackage by remember { mutableStateOf<Pair<ImportedFile, FusionCoreDeploymentPreflight>?>(null) }
     var pendingFusionUninstall by remember { mutableStateOf<FusionCoreInstalledPlugin?>(null) }
@@ -140,6 +144,20 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                 } finally {
                     fusionRuntimeLoading = false
                 }
+            }
+        }
+    }
+
+    val refreshFusionCoreLaunchPreflight: () -> Unit = {
+        scope.launch {
+            fusionLaunchPreflightLoading = true
+            try {
+                fusionLaunchPreflight = FusionCoreIntegration(context).inspectLaunchPreflight()
+                snackbar.showSnackbar("FusionCoreの起動前チェックが完了しました。")
+            } catch (error: Exception) {
+                snackbar.showSnackbar("起動前チェックに失敗しました：" + (error.message ?: "不明なエラー"))
+            } finally {
+                fusionLaunchPreflightLoading = false
             }
         }
     }
@@ -771,14 +789,23 @@ private fun HomePage(
         }
         item { GameStatusCard(gameStatus, onRefreshGame, onLaunchGame) }
         item { StarlightStatusCard(starlightStatus, onLaunchStarlight, onOpenSnrGuide) }
-        item { FusionCoreStatusCard(fusionCoreStatus, onLaunchFusionCore, onChooseFusionCoreFolder) }
+        item {
+            FusionCoreStatusCard(
+                status = fusionCoreStatus,
+                preflight = fusionLaunchPreflight,
+                preflightLoading = fusionLaunchPreflightLoading,
+                onLaunch = onLaunchFusionCore,
+                onChooseFolder = onChooseFusionCoreFolder,
+                onCheckLaunch = refreshFusionCoreLaunchPreflight
+            )
+        }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF7DD6C1))
                         Spacer(Modifier.width(8.dp))
-                        Text("実装済み機能 · Phase 1〜20", fontWeight = FontWeight.Bold)
+                        Text("実装済み機能 · Phase 1〜28", fontWeight = FontWeight.Bold)
                     }
                     FeatureLine("ファイル選択・複数取り込み・書き出し")
                     FeatureLine("SHA-256による重複チェック")
@@ -887,16 +914,26 @@ private fun StarlightStatusCard(
 @Composable
 private fun FusionCoreStatusCard(
     status: FusionCoreStatus,
+    preflight: FusionCoreLaunchPreflightReport?,
+    preflightLoading: Boolean,
     onLaunch: () -> Unit,
-    onChooseFolder: () -> Unit
+    onChooseFolder: () -> Unit,
+    onCheckLaunch: () -> Unit
 ) {
+    val reportColor = when (preflight?.level) {
+        FusionCoreLaunchPreflightLevel.READY -> Color(0xFF7DD6C1)
+        FusionCoreLaunchPreflightLevel.CAUTION,
+        FusionCoreLaunchPreflightLevel.UNKNOWN -> Color(0xFFFFD58A)
+        FusionCoreLaunchPreflightLevel.BLOCKED -> Color(0xFFFF8A80)
+        null -> muted
+    }
     Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("FusionCore連携 · 独自Android MOD", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("FusionCore連携 · Starlightなしの起動経路", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        if (status.installed) "Android IL2CPPランチャーを検出しました" else "FusionCoreは未インストールです",
+                        if (status.installed) "FusionCoreランチャーを検出しました" else "FusionCoreは未インストールです",
                         color = if (status.installed) Color(0xFF7DD6C1) else muted
                     )
                 }
@@ -911,13 +948,29 @@ private fun FusionCoreStatusCard(
                 style = MaterialTheme.typography.bodySmall
             )
             Button(onClick = onLaunch, modifier = Modifier.fillMaxWidth()) {
-                Text(if (status.installed) "FusionCoreを開く" else "FusionCore公式配布ページ")
+                Text(if (status.installed) "FusionCoreのゲーム選択画面を開く" else "FusionCore公式配布ページ")
+            }
+            OutlinedButton(onClick = onCheckLaunch, enabled = !preflightLoading, modifier = Modifier.fillMaxWidth()) {
+                Text(if (preflightLoading) "起動条件を確認中..." else "Among Usの起動条件をチェック")
             }
             OutlinedButton(onClick = onChooseFolder, modifier = Modifier.fillMaxWidth()) {
                 Text("FusionCoreフォルダーを指定")
             }
+            preflight?.let { report ->
+                HorizontalDivider(color = Color(0xFF2B3852))
+                Text(report.headline, color = reportColor, fontWeight = FontWeight.Bold)
+                Text(report.details, color = muted, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    if (report.isGameLaunchCandidate) "判定：FusionCore経由の起動候補（実機ロード未確認）"
+                    else "判定：起動条件の不足または未確認項目あり",
+                    color = reportColor,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                report.blockers.forEach { Text("停止・未確認：" + it, color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelSmall) }
+                report.warnings.forEach { Text("注意：" + it, color = Color(0xFFFFD58A), style = MaterialTheme.typography.labelSmall) }
+            }
             Text(
-                "このアプリは解析済みの.NET DLLをFusionCore/BepInEx/pluginsへコピーします。導入前にFusionCoreを一度起動してAmong Usを選び、FusionCoreフォルダーを作成してください。DLLは起動時に実行されるため、信頼できるAndroid対応MODだけを使用してください。",
+                "この操作で開くのはFusionCoreの公開ゲーム選択画面です。開いたあとAmong Usを選択してください。このアプリは非公開Activityを直接起動したり、別プロセスへDLLを注入したりしません。DLLは起動時に実行されるため、信頼できるAndroid対応MODだけを使用してください。",
                 color = muted,
                 style = MaterialTheme.typography.labelSmall
             )
@@ -1806,7 +1859,7 @@ private fun SettingsPage(fileCount: Int) {
         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Among Us MOD Manager")
-                Text("Version 0.27.0 · Phase 27", color = muted)
+                Text("Version 0.28.0 · Phase 28", color = muted)
                 Text("保存ファイル：" + fileCount + "件", color = muted)
                 HorizontalDivider(color = Color(0xFF2B3852))
                 Text("保存先：このアプリ専用の内部ストレージ", color = muted, style = MaterialTheme.typography.bodySmall)

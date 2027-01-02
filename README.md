@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 13
+# Among Us MOD Manager (Android) — Phase 28
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -347,3 +347,17 @@ Specification: [docs/AUMOD_FORMAT_V1.md](docs/AUMOD_FORMAT_V1.md).
 - Adds regression tests for malformed JSON nesting, fractional format versions, wrong dependency/conflict JSON types, disguised executable assets, file/child path collisions, invalid CLR headers, and aggregate API inventory limits.
 
 The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a validated package container until a real runtime API and a game-process loader have been implemented and device-tested.
+
+
+### Phase 28 — FusionCore起動前の端末・ゲーム互換性チェック
+- FusionCore公開Androidビルドのarm64-v8a条件を基準に、端末ABIとAmong Usのbase APK / split APK内のlibil2cpp.soを照合します。
+- APKのZIP中央ディレクトリだけを読み、ライブラリ本体やMOD DLLを抽出・実行しません。読み取り失敗や走査上限到達は「非対応」と誤判定せず、判定保留にします。
+- FusionCore / Among Usのインストール状態、起動可能なLauncher Activity、Android API、保存先権限を個別に表示します。
+- FusionCoreのゲーム選択画面を開いたあと、FusionCore側でAmong Usを選択して起動します。
+- API 30未満は公開READMEのテスト済み範囲外として注意表示します。
+- Roomスキーマ変更なし。既存のプロファイル、MOD、GitHub設定、保存ファイルは保持します。
+
+### Phase 28の未確認事項
+- FusionCoreは別アプリとして起動します。非公開のBootstrapActivityを外部から呼び出す実装はしていません。
+- 静的チェック通過は実際のランタイム起動、MODロード、ゲーム内動作を保証しません。実機テストが必要です。
+- SuperNewRolesの.NET 6向けDLLがFusionCoreの.NET 10実行環境でそのまま動作するとは判定しません。

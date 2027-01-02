@@ -2,6 +2,7 @@ package jp.androidmodmanager.data
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -44,6 +45,39 @@ class FusionCoreIntegration(private val context: Context) {
             storageRootConfigured = configured
         )
     }
+
+    /** Static checks for FusionCore's public launcher path; no game or plugin code is loaded. */
+    suspend fun inspectLaunchPreflight(): FusionCoreLaunchPreflightReport = withContext(Dispatchers.IO) {
+        val pm = context.packageManager
+        val fusionInstalled = installedPackageInfo(FUSION_CORE_PACKAGE) != null
+        val gameInstalled = installedPackageInfo(AMONG_US_PACKAGE) != null
+        val appInfo = if (gameInstalled) installedApplicationInfo(AMONG_US_PACKAGE) else null
+        val apkPaths = buildList {
+            appInfo?.sourceDir?.takeIf(String::isNotBlank)?.let(::add)
+            appInfo?.splitSourceDirs?.filter(String::isNotBlank)?.forEach(::add)
+        }.distinct()
+        val scan = GameIl2CppAbiInspector.inspectApkPaths(apkPaths)
+        val scanNote = buildList {
+            if (scan.scannedArchiveCount == 0) add("Among UsのAPKを読み取れませんでした。")
+            if (scan.unreadableArchives.isNotEmpty()) add("読み取れないAPK：" + scan.unreadableArchives.joinToString(" / "))
+            if (scan.wasTruncated) add("APK内のエントリー数が検査上限を超えました。")
+        }.joinToString(" ").takeIf(String::isNotBlank)
+        FusionCoreLaunchPreflightAnalyzer.analyze(
+            FusionCoreLaunchPreflightEvidence(
+                fusionCoreInstalled = fusionInstalled,
+                fusionCoreLauncherAvailable = runCatching { pm.getLaunchIntentForPackage(FUSION_CORE_PACKAGE) != null }.getOrDefault(false),
+                gameInstalled = gameInstalled,
+                gameLauncherAvailable = runCatching { pm.getLaunchIntentForPackage(AMONG_US_PACKAGE) != null }.getOrDefault(false),
+                androidApiLevel = Build.VERSION.SDK_INT,
+                deviceAbis = Build.SUPPORTED_ABIS.toList(),
+                gameIl2CppAbis = scan.detectedAbis,
+                gameApkScanComplete = scan.isComplete,
+                gameApkScanNote = scanNote,
+                storageRootConfigured = runCatching { resolveStorageRoot() }.isSuccess
+            )
+        )
+    }
+
 
     fun launch(): Boolean = launchPackage(FUSION_CORE_PACKAGE)
 
@@ -1077,6 +1111,22 @@ class FusionCoreIntegration(private val context: Context) {
         } catch (_: Exception) {
             false
         }
+    }
+
+    private fun installedApplicationInfo(packageName: String): ApplicationInfo? = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getApplicationInfo(
+                packageName,
+                PackageManager.ApplicationInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getApplicationInfo(packageName, 0)
+        }
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    } catch (_: SecurityException) {
+        null
     }
 
     private fun installedPackageInfo(packageName: String): PackageInfo? = try {
