@@ -1,21 +1,47 @@
 package jp.androidmodmanager.data
 
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ManagedAssemblyMetadataInspectorTest {
     @Test
-    fun extractsTargetFrameworkAndKnownBepInExReferences() {
+    fun readsRealAssemblyReferenceRowsAndTargetFrameworkAttribute() {
+        val evidence = ManagedAssemblyMetadataInspector.inspect(buildManagedPe())
+
+        assertTrue(evidence.metadataParsed)
+        assertEquals("SuperNewRoles", evidence.assemblyName)
+        assertEquals("1.2.3.4", evidence.assemblyVersion)
+        assertEquals(listOf(".NETCoreApp,Version=v6.0"), evidence.targetFrameworkMonikers)
+        assertEquals(
+            listOf("BepInEx.Unity.IL2CPP", "HarmonyX"),
+            evidence.referencedAssemblyNames
+        )
+        assertEquals(
+            listOf("2.0.0.0", "2.5.0.0"),
+            evidence.assemblyReferences.map { it.version }
+        )
+        assertTrue(evidence.assemblyReferences.all { it.culture == "neutral" })
+    }
+
+    @Test
+    fun stringFallbackIsExplicitlyNotTreatedAsAssemblyMetadata() {
         val bytes = ("metadata .NETCoreApp,Version=v6.0 " +
             "BepInEx.Unity.IL2CPP HarmonyX MonoMod.RuntimeDetour")
             .toByteArray(Charsets.UTF_8)
         val evidence = ManagedAssemblyMetadataInspector.inspect(bytes)
+
+        assertFalse(evidence.metadataParsed)
         assertEquals(listOf(".NETCoreApp,Version=v6.0"), evidence.targetFrameworkMonikers)
         assertEquals(
             listOf("BepInEx.Unity.IL2CPP", "HarmonyX", "MonoMod.RuntimeDetour"),
             evidence.referencedAssemblyNames
         )
+        assertTrue(evidence.assemblyReferences.isEmpty())
+        assertTrue(evidence.diagnostics.isNotEmpty())
     }
 
     @Test
@@ -23,6 +49,7 @@ class ManagedAssemblyMetadataInspectorTest {
         val evidence = ManagedAssemblyMetadataInspector.inspect("ordinary data".toByteArray())
         assertTrue(evidence.targetFrameworkMonikers.isEmpty())
         assertTrue(evidence.referencedAssemblyNames.isEmpty())
+        assertFalse(evidence.metadataParsed)
     }
 
     @Test
@@ -30,5 +57,220 @@ class ManagedAssemblyMetadataInspectorTest {
         val evidence = ManagedAssemblyMetadataInspector.inspect(ByteArray(0))
         assertTrue(evidence.targetFrameworkMonikers.isEmpty())
         assertTrue(evidence.referencedAssemblyNames.isEmpty())
+        assertFalse(evidence.metadataParsed)
+    }
+
+    @Test
+    fun malformedManagedPeDoesNotCrashOrClaimParsedMetadata() {
+        val bytes = ByteArray(512)
+        bytes[0] = 0x4d
+        bytes[1] = 0x5a
+        val evidence = ManagedAssemblyMetadataInspector.inspect(bytes)
+        assertFalse(evidence.metadataParsed)
+        assertTrue(evidence.assemblyReferences.isEmpty())
+    }
+
+    private fun buildManagedPe(): ByteArray {
+        val strings = ByteArrayOutputStream().apply { write(0) }
+        fun addString(value: String): Int {
+            val index = strings.size()
+            strings.write(value.toByteArray(StandardCharsets.UTF_8))
+            strings.write(0)
+            return index
+        }
+
+        val moduleName = addString("SuperNewRoles.dll")
+        val typeName = addString("TargetFrameworkAttribute")
+        val typeNamespace = addString("System.Runtime.Versioning")
+        val constructorName = addString(".ctor")
+        val assemblyName = addString("SuperNewRoles")
+        val bepinexName = addString("BepInEx.Unity.IL2CPP")
+        val harmonyName = addString("HarmonyX")
+
+        val targetFramework = ".NETCoreApp,Version=v6.0".toByteArray(StandardCharsets.UTF_8)
+        val attributeBlob = ByteArrayOutputStream().apply {
+            write(1)
+            write(0)
+            writeCompressed(targetFramework.size)
+            write(targetFramework)
+            write(0)
+            write(0)
+        }.toByteArray()
+        val blobs = ByteArrayOutputStream().apply { write(0) }
+        val targetFrameworkBlobIndex = blobs.size()
+        blobs.writeCompressed(attributeBlob.size)
+        blobs.write(attributeBlob)
+
+        val tables = ByteArrayOutputStream().apply {
+            writeU32(0) // Reserved
+            write(2)    // Major version
+            write(0)    // Minor version
+            write(0)    // HeapSizes: all indexes are 2 bytes
+            write(1)    // Reserved byte
+            var validMask = 0L
+            listOf(0, 1, 10, 12, 32, 35).forEach { validMask = validMask or (1L shl it) }
+            writeU64(validMask)
+            writeU64(0) // Sorted mask
+            writeU32(1) // Module
+            writeU32(1) // TypeRef
+            writeU32(1) // MemberRef
+            writeU32(1) // CustomAttribute
+            writeU32(1) // Assembly
+            writeU32(2) // AssemblyRef
+
+            // Module row
+            writeU16(0)
+            writeU16(moduleName)
+            writeU16(0)
+            writeU16(0)
+            writeU16(0)
+
+            // TypeRef row: System.Runtime.Versioning.TargetFrameworkAttribute
+            writeU16(0)
+            writeU16(typeName)
+            writeU16(typeNamespace)
+
+            // MemberRef row: TargetFrameworkAttribute::.ctor
+            writeU16((1 shl 3) or 1)
+            writeU16(constructorName)
+            writeU16(0)
+
+            // CustomAttribute row: assembly-level TargetFrameworkAttribute
+            writeU16((1 shl 5) or 14)
+            writeU16((1 shl 3) or 3)
+            writeU16(targetFrameworkBlobIndex)
+
+            // Assembly row: SuperNewRoles, Version=1.2.3.4
+            writeU32(0x8004)
+            writeU16(1)
+            writeU16(2)
+            writeU16(3)
+            writeU16(4)
+            writeU32(0)
+            writeU16(0)
+            writeU16(assemblyName)
+            writeU16(0)
+
+            // AssemblyRef rows: actual name and version columns
+            writeAssemblyRef(2, 0, 0, 0, bepinexName)
+            writeAssemblyRef(2, 5, 0, 0, harmonyName)
+        }.toByteArray()
+
+        val guidHeap = ByteArray(16)
+        val metadata = buildMetadataRoot(
+            listOf(
+                "#~" to tables,
+                "#Strings" to strings.toByteArray(),
+                "#Blob" to blobs.toByteArray(),
+                "#GUID" to guidHeap
+            )
+        )
+
+        val image = ByteArray(0x200 + 0x4000)
+        putU16(image, 0, 0x5a4d)
+        putU32(image, 0x3c, 0x80)
+        putU32(image, 0x80, 0x00004550)
+        putU16(image, 0x84, 0x014c)
+        putU16(image, 0x86, 1)
+        putU16(image, 0x94, 224)
+
+        val optional = 0x98
+        putU16(image, optional, 0x10b)
+        putU32(image, optional + 92, 16)
+        val directory = optional + 96
+        putU32(image, directory + 14 * 8, 0x2000)
+        putU32(image, directory + 14 * 8 + 4, 72)
+
+        val section = optional + 224
+        putU32(image, section + 8, 0x4000)
+        putU32(image, section + 12, 0x2000)
+        putU32(image, section + 16, 0x4000)
+        putU32(image, section + 20, 0x200)
+
+        // IMAGE_COR20_HEADER at RVA 0x2000 / file offset 0x200.
+        putU32(image, 0x208, 0x2100)
+        putU32(image, 0x20c, metadata.size)
+        metadata.copyInto(image, destinationOffset = 0x300)
+        return image
+    }
+
+    private fun ByteArrayOutputStream.writeAssemblyRef(
+        major: Int,
+        minor: Int,
+        build: Int,
+        revision: Int,
+        nameIndex: Int
+    ) {
+        writeU16(major)
+        writeU16(minor)
+        writeU16(build)
+        writeU16(revision)
+        writeU32(0)
+        writeU16(0)
+        writeU16(nameIndex)
+        writeU16(0)
+        writeU16(0)
+    }
+
+    private fun buildMetadataRoot(streams: List<Pair<String, ByteArray>>): ByteArray {
+        val prefix = ByteArrayOutputStream().apply {
+            writeU32(0x424a5342)
+            writeU16(1)
+            writeU16(1)
+            writeU32(0)
+            val version = "v4.0.30319\u0000".toByteArray(StandardCharsets.US_ASCII)
+            writeU32(version.size)
+            write(version)
+            while (size() % 4 != 0) write(0)
+            writeU16(0)
+            writeU16(streams.size)
+        }.toByteArray()
+
+        fun aligned4(value: Int) = (value + 3) and -4
+        val headerBytes = streams.sumOf { (name, _) -> 8 + aligned4(name.length + 1) }
+        var dataOffset = prefix.size + headerBytes
+        val headers = ByteArrayOutputStream()
+        streams.forEach { (name, data) ->
+            headers.writeU32(dataOffset)
+            headers.writeU32(data.size)
+            headers.write(name.toByteArray(StandardCharsets.US_ASCII))
+            headers.write(0)
+            while (headers.size() % 4 != 0) headers.write(0)
+            dataOffset += data.size
+        }
+        return ByteArrayOutputStream().apply {
+            write(prefix)
+            write(headers.toByteArray())
+            streams.forEach { write(it.second) }
+        }.toByteArray()
+    }
+
+    private fun ByteArrayOutputStream.writeCompressed(value: Int) {
+        require(value in 0..0x7f)
+        write(value)
+    }
+
+    private fun ByteArrayOutputStream.writeU16(value: Int) {
+        write(value and 0xff)
+        write((value ushr 8) and 0xff)
+    }
+
+    private fun ByteArrayOutputStream.writeU32(value: Int) {
+        repeat(4) { shift -> write((value ushr (shift * 8)) and 0xff) }
+    }
+
+    private fun ByteArrayOutputStream.writeU64(value: Long) {
+        repeat(8) { shift -> write(((value ushr (shift * 8)) and 0xff).toInt()) }
+    }
+
+    private fun putU16(target: ByteArray, offset: Int, value: Int) {
+        target[offset] = value.toByte()
+        target[offset + 1] = (value ushr 8).toByte()
+    }
+
+    private fun putU32(target: ByteArray, offset: Int, value: Int) {
+        repeat(4) { shift ->
+            target[offset + shift] = (value ushr (shift * 8)).toByte()
+        }
     }
 }
