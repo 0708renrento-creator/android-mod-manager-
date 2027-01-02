@@ -10,8 +10,10 @@ import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import dev.allofus.fusioncore.BootstrapActivity
+import dev.allofus.fusioncore.tools.RuntimeEvidence
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 enum class FusionCoreRuntimeLaunchResult {
     STARTED,
@@ -25,24 +27,15 @@ enum class FusionCoreRuntimeLaunchResult {
 
 /**
  * Starts the pinned FusionCore bootstrap embedded in this application.
- *
- * The runtime runs in the dedicated :fusion_runtime process declared by the
- * fusioncore-runtime library manifest. It does not start the external FusionCore app.
+ * STARTED means Android accepted the Activity launch request only. Later process events
+ * and BepInEx log evidence are inspected separately.
  */
 class FusionCoreRuntimeHost(context: Context) {
     private val appContext = context.applicationContext
-    private val runtimeEvidencePreferences = appContext.getSharedPreferences(
-        FusionCoreRuntimeLaunchEvidenceStore.PREFERENCES_NAME,
-        Context.MODE_PRIVATE
-    )
 
     suspend fun launchAmongUs(): FusionCoreRuntimeLaunchResult = withContext(Dispatchers.IO) {
-        val requestedAt = System.currentTimeMillis()
-        runtimeEvidencePreferences.edit()
-            .putLong(FusionCoreRuntimeLaunchEvidenceStore.KEY_REQUESTED_AT_MS, requestedAt)
-            .remove(FusionCoreRuntimeLaunchEvidenceStore.KEY_ACTIVITY_ACCEPTED_AT_MS)
-            .remove(FusionCoreRuntimeLaunchEvidenceStore.KEY_FAILURE_CODE)
-            .commit()
+        val sessionId = UUID.randomUUID().toString()
+        RuntimeEvidence.startSession(appContext, sessionId)
 
         if ("arm64-v8a" !in Build.SUPPORTED_ABIS) {
             return@withContext recordFailure(FusionCoreRuntimeLaunchResult.DEVICE_ABI_UNSUPPORTED)
@@ -76,20 +69,13 @@ class FusionCoreRuntimeHost(context: Context) {
                 putExtra(BootstrapActivity.EXTRA_TARGET_PACKAGE, FusionCoreIntegration.AMONG_US_PACKAGE)
                 putExtra(BootstrapActivity.EXTRA_USE_ORIGINAL_LIBUNITY, false)
                 putExtra(BootstrapActivity.EXTRA_USE_IL2CPP2MONO, false)
+                putExtra(RuntimeEvidence.EXTRA_SESSION_ID, sessionId)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             withContext(Dispatchers.Main) {
                 appContext.startActivity(intent)
             }
-            // STARTED means Android accepted startActivity; BepInEx startup is verified separately
-            // by matching a post-request LogOutput.log timestamp and Chainloader completion.
-            runtimeEvidencePreferences.edit()
-                .putLong(
-                    FusionCoreRuntimeLaunchEvidenceStore.KEY_ACTIVITY_ACCEPTED_AT_MS,
-                    System.currentTimeMillis()
-                )
-                .remove(FusionCoreRuntimeLaunchEvidenceStore.KEY_FAILURE_CODE)
-                .commit()
+            RuntimeEvidence.recordCurrent("BOOTSTRAP_START_ACCEPTED", "Android accepted startActivity")
             FusionCoreRuntimeLaunchResult.STARTED
         } catch (_: Exception) {
             recordFailure(FusionCoreRuntimeLaunchResult.LAUNCH_FAILED)
@@ -99,10 +85,7 @@ class FusionCoreRuntimeHost(context: Context) {
     private fun recordFailure(
         result: FusionCoreRuntimeLaunchResult
     ): FusionCoreRuntimeLaunchResult {
-        runtimeEvidencePreferences.edit()
-            .remove(FusionCoreRuntimeLaunchEvidenceStore.KEY_ACTIVITY_ACCEPTED_AT_MS)
-            .putString(FusionCoreRuntimeLaunchEvidenceStore.KEY_FAILURE_CODE, result.name)
-            .commit()
+        RuntimeEvidence.recordCurrent("LAUNCH_FAILED", result.name)
         return result
     }
 
