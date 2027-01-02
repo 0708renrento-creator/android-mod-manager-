@@ -48,10 +48,78 @@ class ModAnalyzer(private val context: Context) {
                 ?.forEach { components += "Declared conflict: " + it.take(MAX_FIELD_LENGTH) }
         }
 
+        var assemblyEvidenceChars = 0
+        var assemblyEvidenceLimitReported = false
+
+        fun addBoundedAssemblyEvidence(value: String) {
+            if (assemblyEvidenceChars >= MAX_ASSEMBLY_EVIDENCE_CHARS) {
+                if (!assemblyEvidenceLimitReported) {
+                    warnings += "Assembly情報の保存量が安全上限に達したため、残りの文字列証拠を省略しました。"
+                    assemblyEvidenceLimitReported = true
+                }
+                return
+            }
+            val bounded = value.take(MAX_ASSEMBLY_EVIDENCE_CHARS - assemblyEvidenceChars)
+            if (bounded.isNotBlank() && components.add(bounded)) {
+                assemblyEvidenceChars += bounded.length
+            }
+            if (bounded.length < value.length && !assemblyEvidenceLimitReported) {
+                warnings += "Assembly情報の保存量が安全上限に達したため、残りの文字列証拠を省略しました。"
+                assemblyEvidenceLimitReported = true
+            }
+        }
+
+        fun absorbAssemblyEvidence(bytes: ByteArray) {
+            val evidence = ManagedAssemblyMetadataInspector.inspect(bytes)
+            if (evidence.metadataParsed) {
+                addBoundedAssemblyEvidence("Assembly metadata: ECMA-335 metadata parsed")
+                if (!evidence.assemblyName.isNullOrBlank()) {
+                    addBoundedAssemblyEvidence(
+                        "Assembly identity: " + evidence.assemblyName.take(128) +
+                            ", Version=" + (evidence.assemblyVersion ?: "unknown").take(64)
+                    )
+                }
+                evidence.targetFrameworkMonikers.take(6).forEach {
+                    addBoundedAssemblyEvidence("Assembly target framework: " + it.take(160))
+                }
+                evidence.assemblyReferences.take(MAX_ASSEMBLY_REFERENCES_TO_SAVE).forEach { reference ->
+                    val token = reference.publicKeyOrToken?.take(20)
+                        ?.let { ", PublicKeyOrToken=" + it }.orEmpty()
+                    addBoundedAssemblyEvidence(
+                        "Assembly reference: " + reference.name.take(128) +
+                            ", Version=" + reference.version.take(64) +
+                            ", Culture=" + reference.culture.take(64) + token
+                    )
+                }
+                if (evidence.assemblyReferences.size > MAX_ASSEMBLY_REFERENCES_TO_SAVE) {
+                    warnings += "AssemblyRef一覧は安全上限により一部省略しました。"
+                }
+                evidence.diagnostics.take(12).forEach {
+                    addBoundedAssemblyEvidence("Assembly metadata note: " + it.take(300))
+                }
+            } else {
+                addBoundedAssemblyEvidence("Assembly metadata: string-only fallback")
+                evidence.targetFrameworkMonikers.take(6).forEach {
+                    addBoundedAssemblyEvidence("Assembly target framework string evidence: " + it.take(160))
+                }
+                evidence.referencedAssemblyNames.take(32).forEach {
+                    addBoundedAssemblyEvidence("Assembly reference string evidence: " + it.take(128))
+                }
+                evidence.diagnostics.take(12).forEach {
+                    warnings += it.take(300)
+                }
+            }
+        }
+
         when (source.fileType) {
             "DLL" -> {
                 format = "Windows PE / DLL"
-                val pe = inspectPe(readPrefix(file, MAX_PE_BYTES))
+                val dllBytes = readPrefix(file, MAX_PE_BYTES)
+                val pe = inspectPe(dllBytes)
+                if (pe.isPe && pe.managed == true) absorbAssemblyEvidence(dllBytes)
+                if (source.displayName.equals("SuperNewRoles.dll", ignoreCase = true)) {
+                    components += "Possible MOD identity: SuperNewRoles (filename only)"
+                }
                 architecture = pe.architecture
                 managedAssembly = pe.managed
                 if (!pe.isPe) warnings += "有効なWindows PEヘッダーを確認できませんでした。拡張子だけではDLL形式を確定できません。"
@@ -100,6 +168,9 @@ class ModAnalyzer(private val context: Context) {
                             gameVersion == null || loader == null || modId == null ||
                             dependenciesJson == "[]" || components.none { it.startsWith("Declared conflict: ") }
                         val isManifest = needsMoreMetadata && baseName in JSON_MANIFEST_NAMES + XML_MANIFEST_NAMES
+                        if (baseName == "supernewroles.dll") {
+                            components += "Possible MOD identity: SuperNewRoles (package DLL filename)"
+                        }
                         val isDllCandidate = baseName.endsWith(".dll") &&
                             dllCandidatesInspected < MAX_DLLS_TO_INSPECT
                         if (isDllCandidate) dllCandidatesInspected++
@@ -157,7 +228,9 @@ class ModAnalyzer(private val context: Context) {
                             }
                         }
                         if (isDllCandidate && captured != null) {
-                            val pe = inspectPe(captured.toByteArray())
+                            val dllBytes = captured.toByteArray()
+                            val pe = inspectPe(dllBytes)
+                            if (pe.isPe && pe.managed == true) absorbAssemblyEvidence(dllBytes)
                             if (pe.isPe) {
                                 if (architecture == null) architecture = pe.architecture
                                 if (pe.managed == false) managedAssembly = false
@@ -223,6 +296,46 @@ class ModAnalyzer(private val context: Context) {
                 if (scanLimitReached) warnings += "安全のため、ZIPの展開解析量を64MBで打ち切りました。"
                 if (oversizedManifest) warnings += "512KBを超えるマニフェスト候補を検出したため、解析を打ち切りました。"
                 if (manifestPath == null) warnings += "対応するMODマニフェストは見つかりませんでした。ファイル内の検出情報のみ表示しています。"
+            }
+            "AUMOD" -> {
+                format = "AUMOD Android MOD package"
+                try {
+                    val inspection = AumodPackageInspector.inspect(file)
+                    val manifest = inspection.manifest
+                    manifestPath = AumodPackageInspector.MANIFEST_NAME
+                    modName = manifest.name
+                    version = manifest.version
+                    author = manifest.author
+                    gameVersion = manifest.gameVersion
+                    loader = "BepInEx Fusion"
+                    modId = manifest.modId
+                    architecture = manifest.abis.joinToString(",")
+                    managedAssembly = true
+                    dependenciesJson = JSONArray().apply {
+                        manifest.dependencies.forEach { dependency ->
+                            put(
+                                JSONObject()
+                                    .put("name", dependency.id)
+                                    .put("version", dependency.versionRange)
+                                    .put("optional", dependency.optional)
+                            )
+                        }
+                    }.toString()
+                    manifest.conflicts.forEach {
+                        components += "Declared conflict: " + it
+                    }
+                    components += "AUMOD format: v" + AumodPackageInspector.FORMAT_VERSION + " verified"
+                    components += "AUMOD runtime target: " + manifest.runtime + " / API " + manifest.runtimeApi
+                    components += "AUMOD entry assembly: " + manifest.entryAssembly
+                    components += "AUMOD verified payload files: " + inspection.verifiedFileCount
+                    components += "AUMOD archive SHA-256: " + inspection.archiveSha256
+                    manifest.files.take(32).forEach { declaration ->
+                        components += "AUMOD " + declaration.role + ": " + declaration.path
+                    }
+                    warnings += "AUMODの形式・対象・全ペイロードのSHA-256・managed DLLヘッダーを検証しました。導入時にも再検証し、ユーザー確認後にFusionCore/BepInEx/pluginsへ配置します。静的検査はゲーム内動作を保証しません。"
+                } catch (error: Exception) {
+                    warnings += "AUMOD検証に失敗しました：" + (error.message ?: "不明なエラー")
+                }
             }
             "ARCHIVE" -> {
                 format = "Unsupported archive"
@@ -523,53 +636,13 @@ class ModAnalyzer(private val context: Context) {
         }
     }
 
-    private data class PeInfo(val isPe: Boolean, val architecture: String?, val managed: Boolean?)
-
-    private fun inspectPe(bytes: ByteArray): PeInfo {
-        fun u16(offset: Int): Int? {
-            if (offset < 0 || offset + 2 > bytes.size) return null
-            return (bytes[offset].toInt() and 0xff) or ((bytes[offset + 1].toInt() and 0xff) shl 8)
-        }
-        fun u32(offset: Int): Long? {
-            if (offset < 0 || offset + 4 > bytes.size) return null
-            return (bytes[offset].toLong() and 0xff) or
-                ((bytes[offset + 1].toLong() and 0xff) shl 8) or
-                ((bytes[offset + 2].toLong() and 0xff) shl 16) or
-                ((bytes[offset + 3].toLong() and 0xff) shl 24)
-        }
-
-        if (u16(0) != 0x5A4D) return PeInfo(false, null, null)
-        val peOffsetLong = u32(0x3c) ?: return PeInfo(false, null, null)
-        if (peOffsetLong > Int.MAX_VALUE) return PeInfo(false, null, null)
-        val peOffset = peOffsetLong.toInt()
-        if (u32(peOffset) != 0x00004550L) return PeInfo(false, null, null)
-        val machine = u16(peOffset + 4) ?: return PeInfo(true, null, null)
-        val optionalSize = u16(peOffset + 20) ?: return PeInfo(true, null, null)
-        val optional = peOffset + 24
-        val magic = u16(optional) ?: return PeInfo(true, null, null)
-        val directoryOffset = when (magic) {
-            0x10b -> 96
-            0x20b -> 112
-            else -> return PeInfo(true, architectureFor(machine), null)
-        }
-        if (optionalSize < directoryOffset + (15 * 8)) return PeInfo(true, architectureFor(machine), null)
-        val directoryCountOffset = if (magic == 0x10b) 92 else 108
-        val directoryCount = u32(optional + directoryCountOffset) ?: return PeInfo(true, architectureFor(machine), null)
-        if (directoryCount <= 14) return PeInfo(true, architectureFor(machine), false)
-        val clrRva = u32(optional + directoryOffset + (14 * 8)) ?: return PeInfo(true, architectureFor(machine), null)
-        return PeInfo(true, architectureFor(machine), clrRva != 0L)
-    }
-
-    private fun architectureFor(machine: Int): String? = when (machine) {
-        0x014c -> "x86"
-        0x8664 -> "x86_64"
-        0xaa64 -> "ARM64"
-        0x01c0, 0x01c4 -> "ARM"
-        else -> "Unknown PE machine (0x${machine.toString(16)})"
-    }
+    private fun inspectPe(bytes: ByteArray): PeAssemblyInspection =
+        ManagedAssemblyInspector.inspect(bytes)
 
     companion object {
         private const val MAX_PE_BYTES = 2 * 1024 * 1024
+        private const val MAX_ASSEMBLY_EVIDENCE_CHARS = 32 * 1024
+        private const val MAX_ASSEMBLY_REFERENCES_TO_SAVE = 64
         private const val MAX_DLLS_TO_INSPECT = 16
         private const val MAX_SOURCE_FILES = 120
         private const val MAX_CSHARP_SOURCE_BYTES = 96 * 1024

@@ -59,13 +59,23 @@ object CompatibilityAnalyzer {
             .filter { it.fileType.uppercase(Locale.ROOT) in DEPENDENCY_TYPES }
             .mapNotNull { file -> metadataById[file.id]?.let { ModuleRecord(file, it) } }
             .filterNot { record ->
-                record.file.fileType.equals("DLL", true) ||
-                    record.metadata.detectedFormat.contains("windows pe", ignoreCase = true) ||
-                    record.metadata.detectedComponents.contains(".dll", ignoreCase = true)
+                val isVerifiedAumod =
+                    record.file.fileType.equals("AUMOD", ignoreCase = true) &&
+                        record.metadata.detectedFormat.equals("AUMOD Android MOD package", ignoreCase = true) &&
+                        record.metadata.loader.equals("BepInEx Fusion", ignoreCase = true) &&
+                        record.metadata.detectedComponents.lineSequence().any {
+                            it.trim().equals("AUMOD format: v1 verified", ignoreCase = true)
+                        }
+                !isVerifiedAumod && (
+                    record.file.fileType.equals("DLL", true) ||
+                        record.metadata.detectedFormat.contains("windows pe", ignoreCase = true) ||
+                        record.metadata.detectedComponents.contains(".dll", ignoreCase = true)
+                    )
             }
-        val libraryByIdentity = libraryModules.mapNotNull { record ->
-            moduleIdentity(record.metadata)?.let { it to record }
-        }.groupBy({ it.first }, { it.second })
+        val libraryByIdentity = libraryModules
+            .flatMap { record -> record.metadata.identityAliases().map { identity -> identity to record } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, records) -> records.distinctBy { it.file.id } }
 
         var dependencyCount = 0
         var unresolvedDependencyCount = 0
@@ -170,23 +180,41 @@ object CompatibilityAnalyzer {
             )
         }
 
-        val identities = moduleMetadata.mapNotNull { metadata ->
-            moduleIdentity(metadata)?.let { it to (metadata.modName ?: it) }
-        }
-        identities.groupBy { it.first }.filterValues { it.size > 1 }.forEach { (key, values) ->
+        val duplicateIdentityGroups = linkedMapOf<String, Pair<String, List<ModMetadata>>>()
+        moduleMetadata
+            .groupBy { metadata ->
+                val stableId = metadata.modId?.takeIf(String::isNotBlank)?.let(::normalizeName)
+                val fallbackName = metadata.modName?.takeIf(String::isNotBlank)?.let(::normalizeName)
+                when {
+                    !stableId.isNullOrBlank() -> "id:$stableId"
+                    !fallbackName.isNullOrBlank() -> "name:$fallbackName"
+                    else -> ""
+                }
+            }
+            .filterKeys(String::isNotBlank)
+            .forEach { (identityKey, matches) ->
+                val uniqueMatches = matches.distinctBy { it.fileId }
+                if (uniqueMatches.size > 1) {
+                    val groupKey = uniqueMatches.map { it.fileId }.sorted().joinToString("|")
+                    val evidence = if (identityKey.startsWith("id:")) {
+                        uniqueMatches.first().modId.orEmpty()
+                    } else {
+                        uniqueMatches.first().modName.orEmpty()
+                    }
+                    duplicateIdentityGroups.putIfAbsent(groupKey, evidence to uniqueMatches)
+                }
+            }
+        duplicateIdentityGroups.values.forEach { (alias, matches) ->
             issues += CompatibilityIssue(
                 DiagnosticLevel.BLOCKING,
                 "MOD識別子の重複",
-                "同じMOD識別子「${values.first().second}」が複数登録されています。",
-                key
+                "「${matches.first().modName ?: alias}」に一致するMODが複数登録されています。",
+                alias
             )
         }
 
         val identityAliasesByFileId = moduleMetadata.associate { metadata ->
-            metadata.fileId to buildSet {
-                moduleIdentity(metadata)?.let { add(it) }
-                metadata.modName?.takeIf(String::isNotBlank)?.let { add(normalizeName(it)) }
-            }
+            metadata.fileId to metadata.identityAliases()
         }
         moduleMetadata.forEach { source ->
             val sourceName = source.modName?.takeIf(String::isNotBlank)
@@ -221,9 +249,10 @@ object CompatibilityAnalyzer {
                 }
         }
 
-        val selectedByIdentity = moduleMetadata.mapNotNull { metadata ->
-            moduleIdentity(metadata)?.let { it to metadata }
-        }.groupBy({ it.first }, { it.second })
+        val selectedByIdentity = moduleMetadata
+            .flatMap { metadata -> metadata.identityAliases().map { identity -> identity to metadata } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, records) -> records.distinctBy { it.fileId } }
 
         // Expand the local dependency graph without downloading or executing anything.
         // Each file is visited at most once, so circular dependencies cannot loop forever.
@@ -597,9 +626,10 @@ object CompatibilityAnalyzer {
 
     private const val MAX_DEPENDENCIES = 500
     private const val DECLARED_CONFLICT_PREFIX = "Declared conflict: "
-    private val SUPPORTED_TYPES = setOf("DLL", "ZIP", "APK", "JSON", "XML", "ARCHIVE")
+    private val SUPPORTED_TYPES = setOf("DLL", "ZIP", "AUMOD", "APK", "JSON", "XML", "ARCHIVE")
+    // AUMOD manifests contain dependency declarations and can be selected as profile modules.
     // Never recommend Windows DLLs as Android dependency packages.
-    private val DEPENDENCY_TYPES = setOf("ZIP", "APK", "JSON", "XML", "ARCHIVE")
+    private val DEPENDENCY_TYPES = setOf("ZIP", "AUMOD", "APK", "JSON", "XML", "ARCHIVE")
     private val VERSION_PATTERN =
         Regex("^([0-9]+(?:\\.[0-9]+)*)(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?$")
     private val COMPARATOR_PATTERN = Regex("^(>=|<=|>|<|=)?(.+)$")

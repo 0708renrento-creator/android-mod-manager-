@@ -54,11 +54,13 @@ object DependencyGraphBuilder {
             .filterNot { isWindowsBinary(it.file, it.metadata) }
 
         val selectedByIdentity = selectedMetadata
-            .mapNotNull { metadata -> identity(metadata)?.let { it to metadata } }
+            .flatMap { metadata -> metadata.identityAliases().map { identity -> identity to metadata } }
             .groupBy({ it.first }, { it.second })
+            .mapValues { (_, matches) -> matches.distinctBy { it.fileId } }
         val localByIdentity = localCandidates
-            .mapNotNull { candidate -> identity(candidate.metadata)?.let { it to candidate } }
+            .flatMap { candidate -> candidate.metadata.identityAliases().map { identity -> identity to candidate } }
             .groupBy({ it.first }, { it.second })
+            .mapValues { (_, matches) -> matches.distinctBy { it.file.id } }
 
         val nodes = linkedMapOf<String, DependencyGraphNode>()
         val edges = mutableListOf<DependencyGraphEdge>()
@@ -89,7 +91,7 @@ object DependencyGraphBuilder {
 
             dependencies.forEach { dependency ->
                 if (nodes.size >= MAX_GRAPH_NODES || edges.size >= MAX_GRAPH_EDGES) return@forEach
-                val dependencyIdentity = normalizeName(dependency.name)
+                val dependencyIdentity = normalizeModIdentity(dependency.name)
                 val selectedMatches = selectedByIdentity[dependencyIdentity].orEmpty()
                 var targetMetadata: ModMetadata? = null
                 val targetNode: DependencyGraphNode
@@ -188,14 +190,6 @@ object DependencyGraphBuilder {
         return ""
     }
 
-    private fun identity(metadata: ModMetadata): String? {
-        val value = metadata.modId?.takeIf(String::isNotBlank) ?: metadata.modName?.takeIf(String::isNotBlank)
-        return value?.let(::normalizeName)?.takeIf(String::isNotBlank)
-    }
-
-    private fun normalizeName(value: String): String =
-        value.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
-
     private fun fileNodeId(fileId: String): String = "file:" + fileId
 
     private fun fileNode(metadata: ModMetadata, file: ImportedFile?, status: DependencyGraphStatus) =
@@ -215,13 +209,23 @@ object DependencyGraphBuilder {
             status = status
         )
 
-    private fun isWindowsBinary(file: ImportedFile, metadata: ModMetadata): Boolean =
-        file.fileType.equals("DLL", true) ||
-            metadata.detectedFormat.contains("windows pe", ignoreCase = true) ||
-            metadata.detectedComponents.contains(".dll", ignoreCase = true)
+    private fun isWindowsBinary(file: ImportedFile, metadata: ModMetadata): Boolean {
+        val isVerifiedAumod =
+            file.fileType.equals("AUMOD", ignoreCase = true) &&
+                metadata.detectedFormat.equals("AUMOD Android MOD package", ignoreCase = true) &&
+                metadata.loader.equals("BepInEx Fusion", ignoreCase = true) &&
+                metadata.detectedComponents.lineSequence().any {
+                    it.trim().equals("AUMOD format: v1 verified", ignoreCase = true)
+                }
+        return !isVerifiedAumod && (
+            file.fileType.equals("DLL", true) ||
+                metadata.detectedFormat.contains("windows pe", ignoreCase = true) ||
+                metadata.detectedComponents.contains(".dll", ignoreCase = true)
+            )
+    }
 
-    private val SUPPORTED_TYPES = setOf("DLL", "ZIP", "APK", "JSON", "XML", "ARCHIVE")
-    private val DEPENDENCY_TYPES = setOf("ZIP", "APK", "JSON", "XML", "ARCHIVE")
+    private val SUPPORTED_TYPES = setOf("DLL", "ZIP", "AUMOD", "APK", "JSON", "XML", "ARCHIVE")
+    private val DEPENDENCY_TYPES = setOf("ZIP", "AUMOD", "APK", "JSON", "XML", "ARCHIVE")
     private const val MAX_DEPENDENCIES_PER_FILE = 500
     private const val MAX_GRAPH_NODES = 500
     private const val MAX_GRAPH_EDGES = 1_000

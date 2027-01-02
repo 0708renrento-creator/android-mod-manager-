@@ -1,0 +1,3 @@
+[submodule "third_party/FusionCore"]
+	path = third_party/FusionCore
+	url = https://github.com/All-Of-Us-Mods/FusionCore.git

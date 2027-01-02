@@ -9,11 +9,11 @@ class FusionCoreBepInProcessIdentityTest {
     fun matchesSuperNewRolesAmongUsExeFilter() {
         assertTrue(FusionCoreBepInProcessIdentity.matches("Among Us.exe"))
         assertTrue(FusionCoreBepInProcessIdentity.matches("Among Us"))
-        assertTrue(FusionCoreBepInProcessIdentity.matches("AMONG US.EXE"))
     }
 
     @Test
-    fun doesNotMatchNativeLibraryBasenameOrOtherGames() {
+    fun mirrorsBepInExCaseSensitiveExeSuffixRemoval() {
+        assertFalse(FusionCoreBepInProcessIdentity.matches("AMONG US.EXE"))
         assertFalse(FusionCoreBepInProcessIdentity.matches("libil2cpp.so"))
         assertFalse(FusionCoreBepInProcessIdentity.matches("libil2cpp"))
         assertFalse(FusionCoreBepInProcessIdentity.matches("Other Game.exe"))

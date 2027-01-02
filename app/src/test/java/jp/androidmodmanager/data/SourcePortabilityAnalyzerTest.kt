@@ -12,7 +12,8 @@ class SourcePortabilityAnalyzerTest {
             "SuperNewRoles/main.cs",
             "SuperNewRoles/Modules/AndroidRightStickAim.cs",
             "SuperNewRoles/Resources/snrsprites_android.bundle",
-            "SuperNewRoles/Android/PresetFilePickerBridge/src/com/supernewroles/preset/PresetFilePickerBridge.java"
+            "SuperNewRoles/Android/PresetFilePickerBridge/src/com/supernewroles/preset/PresetFilePickerBridge.java",
+            "SuperNewRoles.Tests/AssemblySafetyTests.cs"
         )
         val texts = mapOf(
             "SuperNewRoles/SuperNewRoles.csproj" to """
@@ -35,6 +36,9 @@ class SourcePortabilityAnalyzerTest {
             "SuperNewRoles/Modules/PresetFilePicker.cs" to """
                 AndroidJavaReflectionInvoker.InvokeStatic();
                 AndroidJNI.FindClass("android/app/Activity");
+            """.trimIndent(),
+            "SuperNewRoles.Tests/AssemblySafetyTests.cs" to """
+                the same plugin DLL must pass Starlight's Android safety validation
             """.trimIndent()
         )
 
@@ -48,6 +52,7 @@ class SourcePortabilityAnalyzerTest {
         assertTrue(report.androidBridgePaths.any { it.endsWith(".java") })
         assertTrue(report.externalGameReferenceMarkers.any { it.contains("$(Build)") })
         assertTrue(report.notes.any { it.contains("Android") })
+        assertTrue(report.notes.any { it.contains("Starlight") && it.contains("実行時依存") })
     }
 
     @Test
