@@ -74,6 +74,7 @@ object AumodPackageInspector {
 
     private val idPattern = Regex("^[a-z0-9](?:[a-z0-9._-]{1,78}[a-z0-9])?$")
     private val versionPattern = Regex("^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$")
+    private val GAME_VERSION_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
     private val rangePattern = Regex("^[0-9A-Za-z*<>=.^~|+ -]{1,64}$")
     private val hashPattern = Regex("^[a-fA-F0-9]{64}$")
     private val allowedRoles = setOf("entrypoint", "managed-library", "asset", "config")
@@ -207,7 +208,7 @@ object AumodPackageInspector {
         }
 
         val parsedManifest = manifestBytes
-            ?: throw IllegalArgumentException("ルート直下にa u m o d .jsonがありません".replace(" ", ""))
+            ?: throw IllegalArgumentException("ルート直下にaumod.jsonがありません")
         val manifest = parseManifest(parsedManifest)
 
         val declaredByKey = manifest.files.associateBy {
@@ -310,7 +311,7 @@ object AumodPackageInspector {
         val runtimeApi = stringValue(target, "runtimeApi")
         require(runtimeApi == RUNTIME_API) { "未対応のAndroid MOD Manager Runtime APIです" }
         val gameVersion = stringValue(target, "gameVersion")
-        require(gameVersion.length in 1..64 && gameVersion != "*") {
+        require(gameVersion.matches(GAME_VERSION_PATTERN) && gameVersion != "*") {
             "対象Among Usバージョンを明示してください"
         }
 
@@ -414,7 +415,7 @@ object AumodPackageInspector {
         return trimmed
     }
 
-    private fun normalizePath(raw: String, directory: Boolean): String {
+    internal fun normalizePath(raw: String, directory: Boolean): String {
         require(raw.isNotBlank() && raw.length <= MAX_PATH_LENGTH) { "AUMOD内に空または長すぎるパスがあります" }
         require('\\' !in raw && '\u0000' !in raw) { "AUMODのパスには/区切りを使用してください" }
         require(!raw.startsWith("/") && !Regex("^[A-Za-z]:").containsMatchIn(raw)) {

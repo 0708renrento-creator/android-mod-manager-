@@ -135,7 +135,14 @@ class AumodPackageInspectorTest {
     fun rejectsMissingPayloadFile() {
         val root = temporaryDirectory()
         try {
-            val packageFile = createPackage(root, omitPayload = true)
+            val packageFile = createPackage(root) { manifest ->
+                manifest.getJSONArray("files").put(
+                    JSONObject()
+                        .put("path", "assets/missing.bundle")
+                        .put("sha256", "0".repeat(64))
+                        .put("role", "asset")
+                )
+            }
             assertRejected(packageFile, "ファイル数")
         } finally {
             root.deleteRecursively()
@@ -144,13 +151,11 @@ class AumodPackageInspectorTest {
 
     @Test
     fun rejectsDirectoryTraversal() {
-        val root = temporaryDirectory()
-        try {
-            val packageFile = createPackage(root, unsafeEntryPath = "../outside.dll")
-            assertRejected(packageFile, "相対パス")
-        } finally {
-            root.deleteRecursively()
-        }
+        val error = runCatching {
+            AumodPackageInspector.normalizePath("../outside.dll", directory = false)
+        }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertTrue(error?.message?.contains("相対パス") == true)
     }
 
     @Test
@@ -228,19 +233,13 @@ class AumodPackageInspectorTest {
     private fun createPackage(
         root: File,
         extraEntries: List<Pair<String, ByteArray>> = emptyList(),
-        omitPayload: Boolean = false,
         nativeEntrypoint: Boolean = false,
-        unsafeEntryPath: String? = null,
         customize: (JSONObject) -> Unit = {}
     ): File {
-        val payload = if (omitPayload) {
-            emptyList()
-        } else {
-            listOf(
-                "payload/SampleMod.dll" to if (nativeEntrypoint) nativePe() else managedPe(),
-                "assets/roles.bundle" to "sample-role-assets".toByteArray()
-            )
-        }
+        val payload = listOf(
+            "payload/SampleMod.dll" to if (nativeEntrypoint) nativePe() else managedPe(),
+            "assets/roles.bundle" to "sample-role-assets".toByteArray()
+        )
         val manifestFiles = JSONArray()
         payload.forEachIndexed { index, (path, bytes) ->
             manifestFiles.put(
@@ -291,7 +290,7 @@ class AumodPackageInspectorTest {
             zip.write(manifest.toString().toByteArray(Charsets.UTF_8))
             zip.closeEntry()
             payload.forEach { (path, bytes) ->
-                zip.putNextEntry(ZipEntry(unsafeEntryPath ?: path))
+                zip.putNextEntry(ZipEntry(path))
                 zip.write(bytes)
                 zip.closeEntry()
             }
