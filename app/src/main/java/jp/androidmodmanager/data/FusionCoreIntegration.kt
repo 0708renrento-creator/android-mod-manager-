@@ -267,7 +267,8 @@ class FusionCoreIntegration(private val context: Context) {
                     return
                 }
 
-                lateinit var visit: (DocumentFile, String, Int) -> Unit
+                val treeUri = root.uri
+                lateinit var visit: (FusionCoreScanDocument, String, Int) -> Unit
                 visit = { node, relativePath, depth ->
                     if (visitedNodes >= MAX_ASSEMBLY_SCAN_NODES ||
                         scannedDllCount >= MAX_ASSEMBLY_SCAN_FILES ||
@@ -288,7 +289,7 @@ class FusionCoreIntegration(private val context: Context) {
                                     remainingBytes
                                 ).toInt()
                                 val bytes = try {
-                                    readDocumentPrefix(node, readLimit)
+                                    readDocumentPrefix(node, treeUri, readLimit)
                                 } catch (error: Exception) {
                                     uninspectedFiles += "$relativePath（読み取り失敗：${error.message ?: "不明"}）"
                                     ByteArray(0)
@@ -359,13 +360,16 @@ class FusionCoreIntegration(private val context: Context) {
                                     }
                                     uninspectedFiles += "$relativePath（managed PE DLLではないか、ヘッダーを確認できません）"
                                 }
-                                if (node.length() > bytes.size.toLong() && bytes.size >= readLimit) {
-                                    uninspectedFiles += "$relativePath（読み取り上限 ${readLimit / (1024 * 1024)}MB）"
+                                if ((node.sizeBytes > bytes.size.toLong() ||
+                                        (node.sizeBytes < 0L && bytes.size >= readLimit)) &&
+                                    bytes.size >= readLimit
+                                ) {
+                                    uninspectedFiles += "$relativePath（読み取り上限またはサイズ不明：${readLimit / (1024 * 1024)}MB）"
                                 }
                             }
                             node.isDirectory -> {
                                 val remainingNodes = (MAX_ASSEMBLY_SCAN_NODES - visitedNodes).coerceAtLeast(0)
-                                val listing = runCatching { listChildrenBounded(node, remainingNodes) }
+                                val listing = runCatching { listChildrenBounded(node, treeUri, remainingNodes) }
                                     .getOrElse {
                                         uninspectedFiles += "$relativePath（一覧を取得できません）"
                                         null
@@ -386,7 +390,13 @@ class FusionCoreIntegration(private val context: Context) {
                         }
                     }
                 }
-                visit(folder, "BepInEx/$folderName", 0)
+                val folderNode = FusionCoreScanDocument(
+                    documentId = DocumentsContract.getDocumentId(folder.uri),
+                    name = folder.name,
+                    mimeType = FusionCoreScanDocument.DIRECTORY_MIME_TYPE,
+                    sizeBytes = -1L
+                )
+                visit(folderNode, "BepInEx/$folderName", 0)
             }
 
             scanFolder("core", isPluginFolder = false)
@@ -984,9 +994,14 @@ class FusionCoreIntegration(private val context: Context) {
      * Reads only the final maxBytes of a SAF document. Large or repeatedly appended logs
      * cannot cause an unbounded allocation.
      */
-    private fun readDocumentPrefix(document: DocumentFile, maxBytes: Int): ByteArray {
+    private fun readDocumentPrefix(
+        document: FusionCoreScanDocument,
+        treeUri: Uri,
+        maxBytes: Int
+    ): ByteArray {
         require(maxBytes > 0)
-        val input = context.contentResolver.openInputStream(document.uri)
+        val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, document.documentId)
+        val input = context.contentResolver.openInputStream(documentUri)
             ?: error("DLLファイルを開けません：" + (document.name ?: "unknown"))
         val output = ByteArrayOutputStream(minOf(maxBytes, 64 * 1024))
         input.use { source ->
@@ -1147,17 +1162,35 @@ class FusionCoreIntegration(private val context: Context) {
         }
     }
 
+    internal data class FusionCoreScanDocument(
+        val documentId: String,
+        val name: String?,
+        val mimeType: String?,
+        val sizeBytes: Long
+    ) {
+        val isDirectory: Boolean
+            get() = mimeType == DIRECTORY_MIME_TYPE
+
+        val isFile: Boolean
+            get() = !isDirectory
+
+        companion object {
+            const val DIRECTORY_MIME_TYPE = "vnd.android.document/directory"
+        }
+    }
+
     private data class BoundedChildDocuments(
-        val children: List<DocumentFile>,
+        val children: List<FusionCoreScanDocument>,
         val truncated: Boolean
     )
 
     private fun listChildrenBounded(
-        parent: DocumentFile,
+        parent: FusionCoreScanDocument,
+        treeUri: Uri,
         maxChildren: Int
     ): BoundedChildDocuments {
-        val documentId = DocumentsContract.getDocumentId(parent.uri)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(parent.uri, documentId)
+        require(maxChildren >= 0)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parent.documentId)
         val args = Bundle().apply {
             putInt(ContentResolver.QUERY_ARG_LIMIT, maxChildren + 1)
             putStringArray(
@@ -1169,12 +1202,20 @@ class FusionCoreIntegration(private val context: Context) {
                 ContentResolver.QUERY_SORT_DIRECTION_ASCENDING
             )
         }
-        val projection = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE
+        )
         val cursor = context.contentResolver.query(childrenUri, projection, args, null)
             ?: error("子フォルダー一覧を取得できません")
         cursor.use { result ->
             val idColumn = result.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val children = ArrayList<DocumentFile>(minOf(maxChildren, 256))
+            val nameColumn = result.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeColumn = result.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            val sizeColumn = result.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+            val children = ArrayList<FusionCoreScanDocument>(minOf(maxChildren, 256))
             var rowsRead = 0
             var truncated = false
             while (result.moveToNext()) {
@@ -1184,8 +1225,23 @@ class FusionCoreIntegration(private val context: Context) {
                     break
                 }
                 val childId = result.getString(idColumn)
-                val childUri = DocumentsContract.buildDocumentUriUsingTree(parent.uri, childId)
-                DocumentFile.fromTreeUri(context, childUri)?.let(children::add)
+                val childName = if (nameColumn >= 0 && !result.isNull(nameColumn)) {
+                    result.getString(nameColumn)
+                } else null
+                val mimeType = if (mimeColumn >= 0 && !result.isNull(mimeColumn)) {
+                    result.getString(mimeColumn)
+                } else null
+                val sizeBytes = if (sizeColumn >= 0 && !result.isNull(sizeColumn)) {
+                    result.getLong(sizeColumn).coerceAtLeast(0L)
+                } else {
+                    -1L
+                }
+                children += FusionCoreScanDocument(
+                    documentId = childId,
+                    name = childName,
+                    mimeType = mimeType,
+                    sizeBytes = sizeBytes
+                )
             }
             return BoundedChildDocuments(children, truncated)
         }
