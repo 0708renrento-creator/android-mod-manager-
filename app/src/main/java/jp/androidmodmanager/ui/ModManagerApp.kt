@@ -401,6 +401,9 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                         onLaunchStarlight = launchStarlight,
                         onOpenSnrGuide = { GameIntegration(context).openSnrAndroidGuide() },
                         fusionCoreStatus = fusionCoreStatus,
+                        fusionLaunchPreflight = fusionLaunchPreflight,
+                        fusionLaunchPreflightLoading = fusionLaunchPreflightLoading,
+                        onCheckFusionCoreLaunch = refreshFusionCoreLaunchPreflight,
                         onLaunchFusionCore = launchFusionCore,
                         onChooseFusionCoreFolder = chooseFusionCoreFolder
                     )
@@ -753,6 +756,9 @@ private fun HomePage(
     gameStatus: GameInstallStatus,
     starlightStatus: ModLauncherStatus,
     fusionCoreStatus: FusionCoreStatus,
+    fusionLaunchPreflight: FusionCoreLaunchPreflightReport?,
+    fusionLaunchPreflightLoading: Boolean,
+    onCheckFusionCoreLaunch: () -> Unit,
     onLaunchFusionCore: () -> Unit,
     onChooseFusionCoreFolder: () -> Unit,
     onOpenFiles: () -> Unit,
@@ -796,7 +802,7 @@ private fun HomePage(
                 preflightLoading = fusionLaunchPreflightLoading,
                 onLaunch = onLaunchFusionCore,
                 onChooseFolder = onChooseFusionCoreFolder,
-                onCheckLaunch = refreshFusionCoreLaunchPreflight
+                onCheckLaunch = onCheckFusionCoreLaunch
             )
         }
         item {
