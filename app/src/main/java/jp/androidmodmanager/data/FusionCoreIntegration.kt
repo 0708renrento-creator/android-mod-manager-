@@ -706,56 +706,122 @@ class FusionCoreIntegration(private val context: Context) {
      * whose ownership record exists and whose recorded file hashes still match.
      */
     suspend fun listInstalledPlugins(): List<FusionCoreInstalledPlugin> = withContext(Dispatchers.IO) {
-        val pluginRoot = findPluginsDirectory(resolveStorageRoot())
+        val storageRoot = resolveStorageRoot()
+        val pluginRoot = findPluginsDirectory(storageRoot)
             ?: return@withContext emptyList()
-        val records = readManagedInstallRecords()
-        val recordByRoot = records.associateBy { it.rootPath }
-        val discoveredRoots = linkedSetOf<String>()
+        val treeUri = storageRoot.uri
+        val rootScan = toScanDocument(pluginRoot)
+        val topLevel = runCatching {
+            listChildrenBounded(rootScan, treeUri, MAX_PLUGIN_TREE_SCAN_NODES - 1)
+        }.getOrElse {
+            return@withContext listOf(incompletePluginInventoryRow("MODフォルダーの一覧を取得できませんでした"))
+        }
 
-        pluginRoot.listFiles().forEach { child ->
+        val records = readManagedInstallRecords()
+        val recordByRoot = records.take(MAX_PLUGIN_ROOTS).associateBy { it.rootPath }
+        val discoveredRoots = linkedSetOf<String>()
+        val summariesByRoot = linkedMapOf<String, PluginTreeSummary>()
+        var remainingNodes = (MAX_PLUGIN_TREE_SCAN_NODES - 1 - topLevel.children.size).coerceAtLeast(0)
+        var inventoryIncomplete = topLevel.truncated || records.size > MAX_PLUGIN_ROOTS
+
+        for (child in topLevel.children) {
             val childName = child.name.orEmpty()
-            if (child.isFile && childName.endsWith(".dll", ignoreCase = true)) {
-                discoveredRoots += childName
-            } else if (child.isDirectory) {
-                val summary = summarizePluginTree(child)
-                if (summary.containsDll) discoveredRoots += childName
+            if (childName.isBlank() || !FusionCoreInstallRegistry.isSafeRootPath(childName)) continue
+            when {
+                child.isFile && childName.endsWith(".dll", ignoreCase = true) -> {
+                    discoveredRoots += childName
+                    summariesByRoot[childName] = PluginTreeSummary(
+                        fileCount = 1,
+                        sizeBytes = child.sizeBytes.coerceAtLeast(0L),
+                        containsDll = true,
+                        truncated = false,
+                        nodesVisited = 0
+                    )
+                }
+                child.isDirectory -> {
+                    if (remainingNodes <= 0) {
+                        inventoryIncomplete = true
+                        break
+                    }
+                    val summary = summarizePluginTree(child, treeUri, remainingNodes)
+                    remainingNodes = (remainingNodes - summary.nodesVisited).coerceAtLeast(0)
+                    summariesByRoot[childName] = summary
+                    if (summary.truncated) inventoryIncomplete = true
+                    if (summary.containsDll) discoveredRoots += childName
+                }
             }
         }
-        records.forEach { discoveredRoots += it.rootPath }
+        records.take(MAX_PLUGIN_ROOTS).forEach { discoveredRoots += it.rootPath }
+        if (discoveredRoots.size > MAX_PLUGIN_ROOTS) inventoryIncomplete = true
+        val rootsToDisplay = discoveredRoots.take(MAX_PLUGIN_ROOTS)
+        var remainingHashChecks = MAX_PLUGIN_TREE_SCAN_NODES
 
-        discoveredRoots.mapNotNull { rootPath ->
+        val result = rootsToDisplay.mapNotNull { rootPath ->
             if (!FusionCoreInstallRegistry.isSafeRootPath(rootPath)) return@mapNotNull null
             val document = pluginRoot.findFile(rootPath)
             val record = recordByRoot[rootPath]
-            val summary = document?.let { summarizePluginTree(it) }
-            var contentChanged = false
-            var missingTrackedFile = false
-            record?.files?.forEach { managedFile ->
-                val target = findDocument(pluginRoot, managedFile.relativePath)
-                if (target == null) {
-                    missingTrackedFile = true
-                } else if (!target.isFile || hashDocument(target.uri) != managedFile.sha256) {
-                    contentChanged = true
+            var summary = summariesByRoot[rootPath]
+            if (summary == null && document != null) {
+                if (remainingNodes <= 0) {
+                    inventoryIncomplete = true
+                } else {
+                    summary = summarizePluginTree(toScanDocument(document), treeUri, remainingNodes)
+                    remainingNodes = (remainingNodes - summary.nodesVisited).coerceAtLeast(0)
+                    if (summary.truncated) inventoryIncomplete = true
                 }
             }
+
+            var contentChanged = false
+            var missingTrackedFile = false
+            var hashChecksTruncated = false
+            if (record != null) {
+                for (managedFile in record.files) {
+                    if (remainingHashChecks <= 0) {
+                        hashChecksTruncated = true
+                        inventoryIncomplete = true
+                        break
+                    }
+                    remainingHashChecks--
+                    val target = findDocument(pluginRoot, managedFile.relativePath)
+                    if (target == null) {
+                        missingTrackedFile = true
+                    } else if (!target.isFile || hashDocument(target.uri) != managedFile.sha256) {
+                        contentChanged = true
+                    }
+                }
+            }
+
             val displayName = record?.displayName ?: rootPath
-            val status = when {
+            val baseStatus = when {
                 record == null -> "外部導入MOD（このアプリから削除できません）"
                 contentChanged -> "内容変更を検出（誤削除防止のため削除停止）"
                 missingTrackedFile -> "管理対象ファイルの一部が見つかりません"
+                hashChecksTruncated -> "管理対象ファイルのハッシュ確認が上限で省略されました"
                 else -> "このアプリで導入・SHA-256検証済み"
+            }
+            val status = when {
+                summary?.truncated == true -> "$baseStatus · 一覧集計は上限で省略"
+                else -> baseStatus
             }
             FusionCoreInstalledPlugin(
                 id = rootPath,
                 displayName = displayName,
                 relativePath = rootPath,
                 isManagedByApp = record != null,
-                canUninstall = record != null && !contentChanged,
+                canUninstall = record != null && !contentChanged && !missingTrackedFile && !hashChecksTruncated,
                 fileCount = summary?.fileCount ?: (record?.files?.size ?: 0),
                 sizeBytes = summary?.sizeBytes ?: (record?.files?.sumOf { it.sizeBytes } ?: 0L),
-                status = if (summary?.truncated == true) "$status · 一覧集計は上限で省略" else status
+                status = status
             )
         }.sortedBy { it.displayName.lowercase() }
+
+        if (inventoryIncomplete) {
+            result + incompletePluginInventoryRow(
+                "走査上限（${MAX_PLUGIN_TREE_SCAN_NODES}件）または保存記録上限に達しました。一部の外部MODは一覧・競合確認に含まれていない可能性があります。"
+            )
+        } else {
+            result
+        }
     }
 
     /**
@@ -823,35 +889,62 @@ class FusionCoreIntegration(private val context: Context) {
         val fileCount: Int,
         val sizeBytes: Long,
         val containsDll: Boolean,
-        val truncated: Boolean
+        val truncated: Boolean,
+        val nodesVisited: Int
     )
 
-    private fun summarizePluginTree(root: DocumentFile): PluginTreeSummary {
+    private fun toScanDocument(document: DocumentFile): FusionCoreScanDocument =
+        FusionCoreScanDocument(
+            documentId = DocumentsContract.getDocumentId(document.uri),
+            name = document.name,
+            mimeType = document.type ?: if (document.isDirectory) {
+                FusionCoreScanDocument.DIRECTORY_MIME_TYPE
+            } else {
+                null
+            },
+            sizeBytes = document.length().takeIf { it >= 0L } ?: -1L
+        )
+
+    private fun summarizePluginTree(
+        root: FusionCoreScanDocument,
+        treeUri: Uri,
+        maxNodes: Int
+    ): PluginTreeSummary {
+        require(maxNodes >= 0)
         var visited = 0
-        fun visit(node: DocumentFile, depth: Int): PluginTreeSummary {
-            if (depth > 16 || visited >= 2_000) {
-                return PluginTreeSummary(0, 0L, false, true)
+
+        fun visit(node: FusionCoreScanDocument, depth: Int): PluginTreeSummary {
+            if (depth > MAX_PLUGIN_TREE_SCAN_DEPTH || visited >= maxNodes) {
+                return PluginTreeSummary(0, 0L, false, true, visited)
             }
             visited++
             val name = node.name.orEmpty()
             if (node.isFile) {
                 return PluginTreeSummary(
                     fileCount = 1,
-                    sizeBytes = node.length().coerceAtLeast(0L),
+                    sizeBytes = node.sizeBytes.coerceAtLeast(0L),
                     containsDll = name.endsWith(".dll", ignoreCase = true),
-                    truncated = false
+                    truncated = false,
+                    nodesVisited = visited
                 )
             }
-            if (!node.isDirectory) return PluginTreeSummary(0, 0L, false, false)
+            if (!node.isDirectory) return PluginTreeSummary(0, 0L, false, false, visited)
 
             var fileCount = 0
             var sizeBytes = 0L
             var containsDll = false
             var truncated = false
-            val children = runCatching { node.listFiles().toList() }.getOrElse {
-                return PluginTreeSummary(0, 0L, false, true)
+            val remainingChildren = (maxNodes - visited).coerceAtLeast(0)
+            val listing = runCatching {
+                listChildrenBounded(node, treeUri, remainingChildren)
+            }.getOrElse {
+                return PluginTreeSummary(0, 0L, false, true, visited)
             }
-            children.forEach { child ->
+            for ((index, child) in listing.children.withIndex()) {
+                if (visited >= maxNodes) {
+                    truncated = true
+                    break
+                }
                 val childSummary = visit(child, depth + 1)
                 fileCount += childSummary.fileCount
                 sizeBytes = if (Long.MAX_VALUE - sizeBytes < childSummary.sizeBytes) {
@@ -861,11 +954,28 @@ class FusionCoreIntegration(private val context: Context) {
                 }
                 containsDll = containsDll || childSummary.containsDll
                 truncated = truncated || childSummary.truncated
+                if (visited >= maxNodes && index < listing.children.lastIndex) {
+                    truncated = true
+                    break
+                }
             }
-            return PluginTreeSummary(fileCount, sizeBytes, containsDll, truncated)
+            truncated = truncated || listing.truncated
+            return PluginTreeSummary(fileCount, sizeBytes, containsDll, truncated, visited)
         }
+
         return visit(root, 0)
     }
+
+    private fun incompletePluginInventoryRow(message: String) = FusionCoreInstalledPlugin(
+        id = "__fusioncore_inventory_incomplete__",
+        displayName = "MOD一覧の一部を未確認",
+        relativePath = "",
+        isManagedByApp = false,
+        canUninstall = false,
+        fileCount = 0,
+        sizeBytes = 0L,
+        status = message
+    )
 
     private fun findPluginsDirectory(root: DocumentFile): DocumentFile? {
         val game = root.findFile(AMONG_US_PACKAGE)?.takeIf { it.isDirectory } ?: return null
@@ -947,27 +1057,41 @@ class FusionCoreIntegration(private val context: Context) {
     private fun countUntrackedExternalPluginRoots(
         records: List<FusionCoreManagedInstall>
     ): Int? {
-        val pluginRoot = try {
-            findPluginsDirectory(resolveStorageRoot())
+        val storageRoot = try {
+            resolveStorageRoot()
         } catch (_: Exception) {
             return null
-        } ?: return 0
-        val children = runCatching { pluginRoot.listFiles().toList() }.getOrNull() ?: return null
+        }
+        val pluginRoot = findPluginsDirectory(storageRoot) ?: return 0
+        val treeUri = storageRoot.uri
+        val topLevel = runCatching {
+            listChildrenBounded(
+                toScanDocument(pluginRoot),
+                treeUri,
+                MAX_PLUGIN_TREE_SCAN_NODES - 1
+            )
+        }.getOrNull() ?: return null
+        if (topLevel.truncated) return null
+
         val managedRoots = records.map { it.rootPath }.toSet()
-        var uncertain = false
+        var remainingNodes = (MAX_PLUGIN_TREE_SCAN_NODES - 1 - topLevel.children.size).coerceAtLeast(0)
         var count = 0
-        children.forEach { child ->
+        for (child in topLevel.children) {
             val name = child.name.orEmpty()
-            val containsPlugin = if (child.isFile && name.endsWith(".dll", ignoreCase = true)) {
-                true
-            } else if (child.isDirectory) {
-                val summary = summarizePluginTree(child)
-                if (summary.truncated) uncertain = true
-                summary.containsDll
-            } else false
+            val containsPlugin = when {
+                child.isFile -> name.endsWith(".dll", ignoreCase = true)
+                child.isDirectory -> {
+                    if (remainingNodes <= 0) return null
+                    val summary = summarizePluginTree(child, treeUri, remainingNodes)
+                    remainingNodes = (remainingNodes - summary.nodesVisited).coerceAtLeast(0)
+                    if (summary.truncated) return null
+                    summary.containsDll
+                }
+                else -> false
+            }
             if (containsPlugin && name !in managedRoots) count++
         }
-        return if (uncertain) null else count
+        return count
     }
 
     private fun readManagedInstallRecords(): List<FusionCoreManagedInstall> {
