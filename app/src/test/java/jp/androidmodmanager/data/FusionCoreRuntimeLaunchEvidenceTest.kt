@@ -87,7 +87,7 @@ class FusionCoreRuntimeLaunchEvidenceTest {
 
     @Test
     fun rejectsOldBepInExLogAfterGameActivityResumed() {
-        val report = analyze(fullGameEvents(), 9_000L, true)
+        val report = analyze(fullGameEvents(), 8_000L, true)
         assertEquals(FusionCoreRuntimeEvidenceState.LOG_NOT_UPDATED_AFTER_LAUNCH, report.state)
     }
 
