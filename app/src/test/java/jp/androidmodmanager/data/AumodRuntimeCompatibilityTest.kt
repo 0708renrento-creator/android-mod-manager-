@@ -53,4 +53,20 @@ class AumodRuntimeCompatibilityTest {
     fun packageRootRejectsIncompleteArchiveHash() {
         assertTrue(runCatching { FusionCorePackageIdentity.rootPath("12345678") }.isFailure)
     }
+
+    @Test
+    fun legacyRootReproducesFormerSanitizedDisplayNameAndHashPrefix() {
+        val hash = "12345678" + "a".repeat(56)
+        assertEquals("Sample_MOD-" + hash.take(8),
+            FusionCorePackageIdentity.legacyRootPath("Sample MOD!.zip", hash))
+        assertEquals("AndroidMod-" + hash.take(8),
+            FusionCorePackageIdentity.legacyRootPath("!!!.aumod", hash))
+    }
+
+    @Test
+    fun legacyRootRejectsIncompleteArchiveHash() {
+        assertTrue(runCatching {
+            FusionCorePackageIdentity.legacyRootPath("Sample.zip", "12345678")
+        }.isFailure)
+    }
 }
