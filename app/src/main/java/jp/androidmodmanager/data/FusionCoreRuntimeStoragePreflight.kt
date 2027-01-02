@@ -152,8 +152,8 @@ internal object FusionCoreRuntimeStoragePreflight {
         val cacheMatches = markerMatches(assetCache, inventory.fingerprint)
         val dotnetRoot = File(appRuntimeRoot, "dotnet")
         val runtimeAlreadyExtracted =
-            File(dotnetRoot, "libcoreclr.so").isFile &&
-                File(dotnetRoot, "System.Private.CoreLib.dll").isFile
+            File(dotnetRoot, "System.Private.CoreLib.dll").isFile &&
+                File(dotnetRoot, "Microsoft.NETCore.App.runtimeconfig.json").isFile
 
         return FusionCoreRuntimeStorageAnalyzer.analyze(
             FusionCoreRuntimeStorageEvidence(
