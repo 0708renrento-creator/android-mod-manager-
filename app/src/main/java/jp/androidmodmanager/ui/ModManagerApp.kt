@@ -3,6 +3,9 @@ package jp.androidmodmanager.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -66,6 +69,7 @@ private enum class Page(val label: String) {
 @Composable
 fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryManager) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val files by repository.observeFiles().collectAsState(initial = emptyList())
     val analyses by repository.observeMetadata().collectAsState(initial = emptyList())
     val profiles by repository.observeProfiles().collectAsState(initial = emptyList())
@@ -90,6 +94,20 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
     var starlightStatus by remember { mutableStateOf(GameIntegration(context).checkStarlightInstalled()) }
     var fusionCoreStatus by remember { mutableStateOf(FusionCoreIntegration(context).checkStatus()) }
     var pendingFusionInstall by remember { mutableStateOf<Pair<ImportedFile, ModMetadata>?>(null) }
+    var pendingFusionPackage by remember { mutableStateOf<ImportedFile?>(null) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val integration = GameIntegration(context)
+                gameStatus = integration.checkInstalled()
+                starlightStatus = integration.checkStarlightInstalled()
+                fusionCoreStatus = FusionCoreIntegration(context).checkStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         if (uris.isNotEmpty()) scope.launch {
@@ -309,7 +327,8 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                                     snackbar.showSnackbar("DLL解析に失敗しました：" + (error.message ?: "不明なエラー"))
                                 }
                             }
-                        }
+                        },
+                        onInstallPackageToFusionCore = { file -> pendingFusionPackage = file }
                     )
                     Page.MODS -> ModManagementPage(
                         files = files,
@@ -422,6 +441,34 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
             }
         }
 
+        pendingFusionPackage?.let { targetFile ->
+            AlertDialog(
+                onDismissRequest = { pendingFusionPackage = null },
+                title = { Text("FusionCoreへMOD ZIPを導入しますか？") },
+                text = {
+                    Text(
+                        "「" + targetFile.displayName + "」を解析し、管理対象.NET DLLと同梱アセットを元のフォルダー構造のままFusionCore/BepInEx/pluginsへコピーします。すべてのDLLのPE/CLRヘッダーを読み取り、管理対象.NET DLLと判定できた場合に導入します。ヘッダー検査はゲームでの動作保証ではありません。Windows起動ファイルやネイティブ.soは現在の導入機能では扱えません。導入したDLLはゲーム起動時に実行されるため、信頼できる作者のAndroid対応MODだけを使用してください。"
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        pendingFusionPackage = null
+                        scope.launch {
+                            try {
+                                val result = FusionCoreIntegration(context).installManagedPackage(targetFile)
+                                snackbar.showSnackbar(result)
+                            } catch (error: Exception) {
+                                snackbar.showSnackbar("ZIP導入に失敗しました：" + (error.message ?: "不明なエラー"))
+                            }
+                        }
+                    }) { Text("解析して導入") }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { pendingFusionPackage = null }) { Text("キャンセル") }
+                }
+            )
+        }
+
         pendingFusionInstall?.let { (targetFile, targetMetadata) ->
             AlertDialog(
                 onDismissRequest = { pendingFusionInstall = null },
@@ -526,7 +573,7 @@ private fun HomePage(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF7DD6C1))
                         Spacer(Modifier.width(8.dp))
-                        Text("実装済み機能 · Phase 1〜14", fontWeight = FontWeight.Bold)
+                        Text("実装済み機能 · Phase 1〜15", fontWeight = FontWeight.Bold)
                     }
                     FeatureLine("ファイル選択・複数取り込み・書き出し")
                     FeatureLine("SHA-256による重複チェック")
@@ -534,7 +581,7 @@ private fun HomePage(
                     FeatureLine("APK / DLL / JSON / XMLの分類と解析")
                     FeatureLine("ファイル一覧・検索・削除")
                     FeatureLine("Among Us・Starlight・FusionCoreのインストール検出と起動")
-                    FeatureLine("FusionCoreの保存先選択・managed DLL導入・SHA-256検証")
+                    FeatureLine("FusionCoreの保存先選択・DLL / ZIP導入・SHA-256検証")
                     FeatureLine("MODファイルのプラットフォーム注意表示")
                     FeatureLine("依存MOD・ローダー・ゲーム版の静的診断")
                     FeatureLine("端末内の不足依存・連鎖依存を検出")
@@ -549,7 +596,7 @@ private fun HomePage(
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF302B20)), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("MODを実際に起動するための注意", fontWeight = FontWeight.Bold, color = Color(0xFFFFD58A))
-                    Text("アプリ内プロファイルは整理用です。Starlightでは公開カタログの対応MODを選択して起動します。独自Android MODは、FusionCore対応のmanaged DLLに限り、保存先を指定してBepInEx/pluginsへコピーできます。DLLの導入はゲーム内でコードを実行するため、信頼できる作者のMODだけを使用してください。", color = Color(0xFFE6D8BC), style = MaterialTheme.typography.bodySmall)
+                    Text("アプリ内プロファイルは整理用です。Starlightでは公開カタログの対応MODを選択して起動します。独自Android MODは、FusionCore対応のmanaged DLLまたはDLLとアセットを含むZIPに限り、保存先を指定してBepInEx/pluginsへコピーできます。DLLの導入はゲーム内でコードを実行するため、信頼できる作者のMODだけを使用してください。", color = Color(0xFFE6D8BC), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -696,7 +743,8 @@ private fun FilesPage(
     onDelete: (ImportedFile) -> Unit,
     onExport: (ImportedFile) -> Unit,
     onExtract: (ImportedFile) -> Unit,
-    onInstallToFusionCore: (ImportedFile) -> Unit
+    onInstallToFusionCore: (ImportedFile) -> Unit,
+    onInstallPackageToFusionCore: (ImportedFile) -> Unit
 ) {
     val filtered = files.filter {
         it.displayName.contains(search, ignoreCase = true) || it.fileType.contains(search, ignoreCase = true)
@@ -720,7 +768,14 @@ private fun FilesPage(
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(filtered, key = { it.id }) { file ->
-                    FileCard(file, { onDelete(file) }, { onExport(file) }, { onExtract(file) }, { onInstallToFusionCore(file) })
+                    FileCard(
+                        file,
+                        { onDelete(file) },
+                        { onExport(file) },
+                        { onExtract(file) },
+                        { onInstallToFusionCore(file) },
+                        { onInstallPackageToFusionCore(file) }
+                    )
                 }
                 item { Spacer(Modifier.height(12.dp)) }
             }
@@ -729,7 +784,14 @@ private fun FilesPage(
 }
 
 @Composable
-private fun FileCard(file: ImportedFile, onDelete: () -> Unit, onExport: () -> Unit, onExtract: () -> Unit, onInstallToFusionCore: () -> Unit) {
+private fun FileCard(
+    file: ImportedFile,
+    onDelete: () -> Unit,
+    onExport: () -> Unit,
+    onExtract: () -> Unit,
+    onInstallToFusionCore: () -> Unit,
+    onInstallPackageToFusionCore: () -> Unit
+) {
     Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -774,6 +836,13 @@ private fun FileCard(file: ImportedFile, onDelete: () -> Unit, onExport: () -> U
                     Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("FusionCoreへ導入")
+                }
+            }
+            if (file.fileType == "ZIP") {
+                OutlinedButton(onClick = onInstallPackageToFusionCore, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("ZIPをFusionCoreへ導入")
                 }
             }
         }
@@ -1176,14 +1245,14 @@ private fun SettingsPage(fileCount: Int) {
         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Among Us MOD Manager")
-                Text("Version 0.14.0 · Phase 14", color = muted)
+                Text("Version 0.15.0 · Phase 15", color = muted)
                 Text("保存ファイル：" + fileCount + "件", color = muted)
                 HorizontalDivider(color = Color(0xFF2B3852))
                 Text("保存先：このアプリ専用の内部ストレージ", color = muted, style = MaterialTheme.typography.bodySmall)
                 Text("ファイルの取り込みと書き出しにはAndroid標準のファイル選択機能を使います。", color = muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Text("プロファイル・バックアップ、GitHubリリース管理、依存関係診断、Starlight公開カタログ連携、FusionCoreへのmanaged DLL配置に対応しました。MODの動作確認は実機と対象ゲーム版で行ってください。", color = muted)
+        Text("プロファイル・バックアップ、GitHubリリース管理、依存関係診断、Starlight公開カタログ連携、FusionCoreへのDLL / ZIP配置に対応しました。MODの動作確認は実機と対象ゲーム版で行ってください。", color = muted)
     }
 }
 

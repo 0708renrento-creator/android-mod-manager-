@@ -523,50 +523,8 @@ class ModAnalyzer(private val context: Context) {
         }
     }
 
-    private data class PeInfo(val isPe: Boolean, val architecture: String?, val managed: Boolean?)
-
-    private fun inspectPe(bytes: ByteArray): PeInfo {
-        fun u16(offset: Int): Int? {
-            if (offset < 0 || offset + 2 > bytes.size) return null
-            return (bytes[offset].toInt() and 0xff) or ((bytes[offset + 1].toInt() and 0xff) shl 8)
-        }
-        fun u32(offset: Int): Long? {
-            if (offset < 0 || offset + 4 > bytes.size) return null
-            return (bytes[offset].toLong() and 0xff) or
-                ((bytes[offset + 1].toLong() and 0xff) shl 8) or
-                ((bytes[offset + 2].toLong() and 0xff) shl 16) or
-                ((bytes[offset + 3].toLong() and 0xff) shl 24)
-        }
-
-        if (u16(0) != 0x5A4D) return PeInfo(false, null, null)
-        val peOffsetLong = u32(0x3c) ?: return PeInfo(false, null, null)
-        if (peOffsetLong > Int.MAX_VALUE) return PeInfo(false, null, null)
-        val peOffset = peOffsetLong.toInt()
-        if (u32(peOffset) != 0x00004550L) return PeInfo(false, null, null)
-        val machine = u16(peOffset + 4) ?: return PeInfo(true, null, null)
-        val optionalSize = u16(peOffset + 20) ?: return PeInfo(true, null, null)
-        val optional = peOffset + 24
-        val magic = u16(optional) ?: return PeInfo(true, null, null)
-        val directoryOffset = when (magic) {
-            0x10b -> 96
-            0x20b -> 112
-            else -> return PeInfo(true, architectureFor(machine), null)
-        }
-        if (optionalSize < directoryOffset + (15 * 8)) return PeInfo(true, architectureFor(machine), null)
-        val directoryCountOffset = if (magic == 0x10b) 92 else 108
-        val directoryCount = u32(optional + directoryCountOffset) ?: return PeInfo(true, architectureFor(machine), null)
-        if (directoryCount <= 14) return PeInfo(true, architectureFor(machine), false)
-        val clrRva = u32(optional + directoryOffset + (14 * 8)) ?: return PeInfo(true, architectureFor(machine), null)
-        return PeInfo(true, architectureFor(machine), clrRva != 0L)
-    }
-
-    private fun architectureFor(machine: Int): String? = when (machine) {
-        0x014c -> "x86"
-        0x8664 -> "x86_64"
-        0xaa64 -> "ARM64"
-        0x01c0, 0x01c4 -> "ARM"
-        else -> "Unknown PE machine (0x${machine.toString(16)})"
-    }
+    private fun inspectPe(bytes: ByteArray): PeAssemblyInspection =
+        ManagedAssemblyInspector.inspect(bytes)
 
     companion object {
         private const val MAX_PE_BYTES = 2 * 1024 * 1024

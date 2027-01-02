@@ -157,3 +157,20 @@ A CLR / managed PE header does not prove Android compatibility. A plugin must be
 
 ### Phase 14 debug-install note
 The GitHub Actions debug APK uses the application ID `jp.androidmodmanager.phase14` so it can be installed alongside the Phase 13 debug app. The original application ID remains `jp.androidmodmanager` for a future consistently signed release build. The side-by-side Phase 14 app starts with a separate data store; it does not automatically migrate Phase 13 imports, profiles, GitHub settings, or tokens. Use the existing profile backup / restore flow to move profile-associated files, and keep the Phase 13 app installed until any data you need has been transferred.
+
+
+### Phase 15 — managed plugin ZIP deployment and compatibility fixes
+- Deploy a ZIP package containing managed .NET plugin DLLs and relative asset/config files into a dedicated subfolder under `FusionCore/com.innersloth.spacemafia/BepInEx/plugins`.
+- Preserve the archive's relative file layout so plugin resources remain beside the managed assemblies. BepInEx's plugin and assembly resolution walks nested directories.
+- Validate every DLL's PE/CLR header before deployment. Reject Windows native DLLs, PC bootstrap files, native `.so` libraries, unsafe paths, case-insensitive duplicate paths, and oversized archives before copying anything.
+- Stage ZIP contents in an app cache workspace, calculate SHA-256 for every file, verify every copied file, and remove the newly-created package directory if a copy fails.
+- Refuse to overwrite an existing package folder whose contents do not match the archive.
+- Check that the stored FusionCore Storage Access Framework permission is still persisted and writable; a revoked permission no longer appears as a configured destination.
+- Refresh Among Us, Starlight, and FusionCore detection whenever the app resumes.
+- Fix dependency matching so both stable mod IDs and display names are used in compatibility diagnostics and dependency graphs.
+- Harden normal ZIP extraction against duplicate / case-only duplicate paths, dot segments, absolute paths, and drive-qualified paths.
+- No Room schema migration. Existing app storage format and profile backup format remain unchanged.
+- Debug builds use the distinct `jp.androidmodmanager.phase15` application ID so Phase 14 remains installed even when ephemeral CI debug signing keys differ.
+
+### Phase 15 limitations
+The package installer accepts managed PE DLLs and copies companion data files, but it does not convert Windows DLLs, compile source projects, install native `.so` dependencies, or verify a plugin's referenced game APIs / target framework. A CLR header is only a format check, not a runtime-compatibility guarantee. Runtime testing on the target Android device and exact Among Us version is still required.

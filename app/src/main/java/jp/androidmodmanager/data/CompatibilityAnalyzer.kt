@@ -63,9 +63,10 @@ object CompatibilityAnalyzer {
                     record.metadata.detectedFormat.contains("windows pe", ignoreCase = true) ||
                     record.metadata.detectedComponents.contains(".dll", ignoreCase = true)
             }
-        val libraryByIdentity = libraryModules.mapNotNull { record ->
-            moduleIdentity(record.metadata)?.let { it to record }
-        }.groupBy({ it.first }, { it.second })
+        val libraryByIdentity = libraryModules
+            .flatMap { record -> record.metadata.identityAliases().map { identity -> identity to record } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, records) -> records.distinctBy { it.file.id } }
 
         var dependencyCount = 0
         var unresolvedDependencyCount = 0
@@ -170,23 +171,28 @@ object CompatibilityAnalyzer {
             )
         }
 
-        val identities = moduleMetadata.mapNotNull { metadata ->
-            moduleIdentity(metadata)?.let { it to (metadata.modName ?: it) }
-        }
-        identities.groupBy { it.first }.filterValues { it.size > 1 }.forEach { (key, values) ->
+        val duplicateIdentityGroups = linkedMapOf<String, Pair<String, List<ModMetadata>>>()
+        moduleMetadata
+            .flatMap { metadata -> metadata.identityAliases().map { alias -> alias to metadata } }
+            .groupBy({ it.first }, { it.second })
+            .forEach { (alias, matches) ->
+                val uniqueMatches = matches.distinctBy { it.fileId }
+                if (uniqueMatches.size > 1) {
+                    val groupKey = uniqueMatches.map { it.fileId }.sorted().joinToString("|")
+                    duplicateIdentityGroups.putIfAbsent(groupKey, alias to uniqueMatches)
+                }
+            }
+        duplicateIdentityGroups.values.forEach { (alias, matches) ->
             issues += CompatibilityIssue(
                 DiagnosticLevel.BLOCKING,
                 "MOD識別子の重複",
-                "同じMOD識別子「${values.first().second}」が複数登録されています。",
-                key
+                "「${matches.first().modName ?: alias}」に一致するMODが複数登録されています。",
+                alias
             )
         }
 
         val identityAliasesByFileId = moduleMetadata.associate { metadata ->
-            metadata.fileId to buildSet {
-                moduleIdentity(metadata)?.let { add(it) }
-                metadata.modName?.takeIf(String::isNotBlank)?.let { add(normalizeName(it)) }
-            }
+            metadata.fileId to metadata.identityAliases()
         }
         moduleMetadata.forEach { source ->
             val sourceName = source.modName?.takeIf(String::isNotBlank)
@@ -221,9 +227,10 @@ object CompatibilityAnalyzer {
                 }
         }
 
-        val selectedByIdentity = moduleMetadata.mapNotNull { metadata ->
-            moduleIdentity(metadata)?.let { it to metadata }
-        }.groupBy({ it.first }, { it.second })
+        val selectedByIdentity = moduleMetadata
+            .flatMap { metadata -> metadata.identityAliases().map { identity -> identity to metadata } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, records) -> records.distinctBy { it.fileId } }
 
         // Expand the local dependency graph without downloading or executing anything.
         // Each file is visited at most once, so circular dependencies cannot loop forever.

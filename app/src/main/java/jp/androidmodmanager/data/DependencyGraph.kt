@@ -54,11 +54,13 @@ object DependencyGraphBuilder {
             .filterNot { isWindowsBinary(it.file, it.metadata) }
 
         val selectedByIdentity = selectedMetadata
-            .mapNotNull { metadata -> identity(metadata)?.let { it to metadata } }
+            .flatMap { metadata -> metadata.identityAliases().map { identity -> identity to metadata } }
             .groupBy({ it.first }, { it.second })
+            .mapValues { (_, matches) -> matches.distinctBy { it.fileId } }
         val localByIdentity = localCandidates
-            .mapNotNull { candidate -> identity(candidate.metadata)?.let { it to candidate } }
+            .flatMap { candidate -> candidate.metadata.identityAliases().map { identity -> identity to candidate } }
             .groupBy({ it.first }, { it.second })
+            .mapValues { (_, matches) -> matches.distinctBy { it.file.id } }
 
         val nodes = linkedMapOf<String, DependencyGraphNode>()
         val edges = mutableListOf<DependencyGraphEdge>()
@@ -89,7 +91,7 @@ object DependencyGraphBuilder {
 
             dependencies.forEach { dependency ->
                 if (nodes.size >= MAX_GRAPH_NODES || edges.size >= MAX_GRAPH_EDGES) return@forEach
-                val dependencyIdentity = normalizeName(dependency.name)
+                val dependencyIdentity = normalizeModIdentity(dependency.name)
                 val selectedMatches = selectedByIdentity[dependencyIdentity].orEmpty()
                 var targetMetadata: ModMetadata? = null
                 val targetNode: DependencyGraphNode
@@ -187,14 +189,6 @@ object DependencyGraphBuilder {
         }
         return ""
     }
-
-    private fun identity(metadata: ModMetadata): String? {
-        val value = metadata.modId?.takeIf(String::isNotBlank) ?: metadata.modName?.takeIf(String::isNotBlank)
-        return value?.let(::normalizeName)?.takeIf(String::isNotBlank)
-    }
-
-    private fun normalizeName(value: String): String =
-        value.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
 
     private fun fileNodeId(fileId: String): String = "file:" + fileId
 

@@ -16,6 +16,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -128,6 +129,7 @@ class FileRepository(
         val canonicalRoot = outputRoot.canonicalFile
         var entryCount = 0
         var totalBytes = 0L
+        val seenEntries = mutableSetOf<String>()
         val maxEntries = 10_000
         val maxExpandedBytes = 512L * 1024L * 1024L
 
@@ -138,17 +140,24 @@ class FileRepository(
                     entryCount++
                     require(entryCount <= maxEntries) { "ZIP内のファイル数が上限を超えています" }
 
-                    val normalized = entry.name.replace('\\', '/')
-                    require(!normalized.startsWith('/')) { "不正なZIPパスを検出しました" }
+                    val rawName = entry.name.replace('\\', '/')
+                    val normalized = if (entry.isDirectory || rawName.endsWith('/')) {
+                        rawName.trimEnd('/')
+                    } else {
+                        rawName
+                    }
+                    require(normalized.isNotBlank() && !normalized.startsWith('/')) {
+                        "不正なZIPパスを検出しました"
+                    }
                     require(!Regex("^[A-Za-z]:").containsMatchIn(normalized)) {
                         "不正なZIPパスを検出しました"
                     }
-                    require(normalized.split('/').none { it == ".." }) {
+                    val segments = normalized.split('/')
+                    require(segments.none { it.isBlank() || it == "." || it == ".." }) {
                         "不正なZIPパスを検出しました"
                     }
-                    if (normalized.isBlank()) {
-                        zip.closeEntry()
-                        continue
+                    require(seenEntries.add(normalized.lowercase(Locale.ROOT))) {
+                        "ZIP内に重複するファイルパスがあります：$normalized"
                     }
 
                     val destination = File(canonicalRoot, normalized).canonicalFile
@@ -159,6 +168,7 @@ class FileRepository(
 
                     if (entry.isDirectory) {
                         check(destination.mkdirs() || destination.isDirectory) { "フォルダーを作成できません" }
+                        require(zip.read() == -1) { "ZIP内のフォルダー項目にファイルデータが含まれています" }
                     } else {
                         destination.parentFile?.let { parent ->
                             check(parent.mkdirs() || parent.isDirectory) { "展開先を作成できません" }
