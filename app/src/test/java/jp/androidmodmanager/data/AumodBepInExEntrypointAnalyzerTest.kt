@@ -17,7 +17,7 @@ class AumodBepInExEntrypointAnalyzerTest {
             attributed = listOf("SamplePlugin")
         )
         val report = AumodBepInExEntrypointAnalyzer.analyzeMetadata(entry)
-        assertEquals(AumodEntrypointStatus.VERIFIED_BEPINEX_IL2CPP_PLUGIN, report.status)
+        assertEquals("status=${report.status}; details=${report.details}", AumodEntrypointStatus.VERIFIED_BEPINEX_IL2CPP_PLUGIN, report.status)
         assertEquals(listOf("SamplePlugin"), report.pluginTypes)
         assertTrue(report.isVerified)
     }
@@ -39,7 +39,7 @@ class AumodBepInExEntrypointAnalyzerTest {
             attributed = emptyList()
         )
         val report = AumodBepInExEntrypointAnalyzer.analyzeMetadata(entry, listOf(library))
-        assertEquals(AumodEntrypointStatus.VERIFIED_BEPINEX_IL2CPP_PLUGIN, report.status)
+        assertEquals("status=${report.status}; details=${report.details}", AumodEntrypointStatus.VERIFIED_BEPINEX_IL2CPP_PLUGIN, report.status)
     }
 
     @Test
@@ -90,14 +90,18 @@ class AumodBepInExEntrypointAnalyzerTest {
 
     @Test
     fun reportsDifferentLoaderBaseTypeAsIncompatible() {
-        val report = AumodBepInExEntrypointAnalyzer.analyzeMetadata(
-            metadata(
-                "SampleMod",
-                type = type("Plugin", "MelonLoader.MelonMod", "MelonLoader"),
-                attributed = listOf("Plugin")
-            )
+        val entry = metadata(
+            "SampleMod",
+            type = type("Plugin", "MelonLoader.MelonMod", "MelonLoader"),
+            attributed = listOf("Plugin")
         )
-        assertEquals(AumodEntrypointStatus.NOT_BEPINEX_IL2CPP_PLUGIN, report.status)
+        val melonLoaderApi = metadata(
+            "MelonLoader",
+            type("MelonLoader.MelonMod", "System.Object", "System.Runtime"),
+            attributed = emptyList()
+        )
+        val report = AumodBepInExEntrypointAnalyzer.analyzeMetadata(entry, listOf(melonLoaderApi))
+        assertEquals("status=${report.status}; details=${report.details}", AumodEntrypointStatus.NOT_BEPINEX_IL2CPP_PLUGIN, report.status)
     }
 
     @Test
