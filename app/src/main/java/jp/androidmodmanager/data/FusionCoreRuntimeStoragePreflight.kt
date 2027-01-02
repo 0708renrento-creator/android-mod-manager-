@@ -42,7 +42,7 @@ internal data class FusionCoreRuntimeStorageReport(
 internal object FusionCoreRuntimeStorageAnalyzer {
     const val MIB: Long = 1024L * 1024L
     const val MIN_EXTERNAL_HEADROOM_BYTES: Long = 128L * MIB
-    const val FIRST_LAUNCH_APP_HEADROOM_BYTES: Long = 256L * MIB
+    const val MIN_APP_HEADROOM_BYTES: Long = 256L * MIB
 
     fun analyze(evidence: FusionCoreRuntimeStorageEvidence): FusionCoreRuntimeStorageReport {
         if (!evidence.externalMounted) {
@@ -72,7 +72,7 @@ internal object FusionCoreRuntimeStorageAnalyzer {
         }
 
         val requiredExternal = safeAdd(assetBytes, MIN_EXTERNAL_HEADROOM_BYTES)
-        val requiredApp = FIRST_LAUNCH_APP_HEADROOM_BYTES
+        val requiredApp = MIN_APP_HEADROOM_BYTES
 
         if (evidence.externalAvailableBytes < requiredExternal) {
             return FusionCoreRuntimeStorageReport(
