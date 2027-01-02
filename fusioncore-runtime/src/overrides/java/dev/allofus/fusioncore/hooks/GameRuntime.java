@@ -42,34 +42,56 @@ public final class GameRuntime {
 
     public static void initializeApplication(Context gameContext, Context fusionContext)
             throws ReflectiveOperationException {
+        RuntimeEvidence.recordCurrent("GAME_APPLICATION_INITIALIZING", gameContext.getPackageName());
         GameRuntime.fusionContext = fusionContext.getApplicationContext();
         fusionPackageName = fusionContext.getPackageName();
         gameApplication = null;
-        RuntimeEvidence.recordCurrent("GAME_APPLICATION_INITIALIZING", gameContext.getPackageName());
         String className = gameContext.getApplicationInfo().className;
-        if (className == null) return;
-        android.app.Application application = (android.app.Application) gameContext.getClassLoader()
-                .loadClass(className).getDeclaredConstructor().newInstance();
-        Method attach = android.app.Application.class.getDeclaredMethod("attach", Context.class);
-        attach.setAccessible(true);
-        attach.invoke(application, new CustomContextWrapper(gameContext, fusionContext, application));
-        gameApplication = application;
-        application.onCreate();
-        RuntimeEvidence.recordCurrent("GAME_APPLICATION_INITIALIZED", className);
-        Log.i("GameRuntime", "Initialized application " + className);
+        if (className == null) {
+            RuntimeEvidence.recordCurrent("GAME_APPLICATION_CLASS_MISSING", "ApplicationInfo.className is null");
+            return;
+        }
+        try {
+            android.app.Application application = (android.app.Application) gameContext.getClassLoader()
+                    .loadClass(className).getDeclaredConstructor().newInstance();
+            Method attach = android.app.Application.class.getDeclaredMethod("attach", Context.class);
+            attach.setAccessible(true);
+            attach.invoke(application, new CustomContextWrapper(gameContext, fusionContext, application));
+            gameApplication = application;
+            application.onCreate();
+            RuntimeEvidence.recordCurrent("GAME_APPLICATION_INITIALIZED", className);
+            Log.i("GameRuntime", "Initialized application " + className);
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            RuntimeEvidence.recordCurrent(
+                    "GAME_APPLICATION_INITIALIZATION_FAILED",
+                    className + ":" + error.getClass().getSimpleName()
+            );
+            throw error;
+        }
     }
 
     public static Context prepareGameContext(Context gameContext, ClassLoader fusionLoader)
             throws ReflectiveOperationException {
+        RuntimeEvidence.recordCurrent("GAME_CONTEXT_PREPARING", gameContext.getPackageName());
+        try {
         android.content.pm.ApplicationInfo info = gameContext.getApplicationInfo();
         ArrayList<String> apks = new ArrayList<>();
         apks.add(info.sourceDir);
         if (info.splitSourceDirs != null) Collections.addAll(apks, info.splitSourceDirs);
         ClassLoader gameLoader = new GameClassLoader(String.join(File.pathSeparator, apks),
                 info.nativeLibraryDir, fusionLoader);
-        return new ContextWrapper(gameContext) {
+        Context prepared = new ContextWrapper(gameContext) {
             @Override public ClassLoader getClassLoader() { return gameLoader; }
         };
+        RuntimeEvidence.recordCurrent("GAME_CONTEXT_PREPARED", info.sourceDir);
+        return prepared;
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            RuntimeEvidence.recordCurrent(
+                    "GAME_CONTEXT_PREPARATION_FAILED",
+                    error.getClass().getSimpleName()
+            );
+            throw error;
+        }
     }
 
     private static final class GameClassLoader extends PathClassLoader {
@@ -103,6 +125,8 @@ public final class GameRuntime {
     }
 
     public static void install(Context gameContext) throws ReflectiveOperationException {
+        RuntimeEvidence.recordCurrent("GAME_ACTIVITY_HOOK_INSTALLING", gameContext.getPackageName());
+        try {
         Class<?> threadClass = Class.forName("android.app.ActivityThread");
         Method currentThread = threadClass.getDeclaredMethod("currentActivityThread");
         currentThread.setAccessible(true);
@@ -117,6 +141,13 @@ public final class GameRuntime {
         }
         RuntimeEvidence.recordCurrent("GAME_INSTRUMENTATION_INSTALLED", "ActivityThread.mInstrumentation");
         Log.i("GameRuntime", "Installed activity loading");
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            RuntimeEvidence.recordCurrent(
+                    "GAME_ACTIVITY_HOOK_INSTALL_FAILED",
+                    error.getClass().getSimpleName()
+            );
+            throw error;
+        }
     }
 
     private static final class GameInstrumentation extends Instrumentation {
