@@ -180,6 +180,136 @@ class FusionCoreAssemblyCompatibilityAnalyzerTest {
     }
 
     @Test
+    fun methodSignatureMismatchIsReportedWhenSameNameExistsWithDifferentOverload() {
+        val runtimeMethod = AssemblyMethodDefinitionEvidence(
+            name = "Transform",
+            normalizedSignature = "method[cc=0;generic=0;hasThis=false;explicitThis=false;sentinel=false;return=string;parameters=i4]",
+            externallyVisible = true
+        )
+        val runtime = listOf(identity(
+            "BepInEx.Unity.IL2CPP",
+            "6.0.0.0",
+            "core/BepInEx.Unity.IL2CPP.dll",
+            types = listOf(AssemblyTypeDefinitionEvidence(
+                fullName = "BepInEx.Api",
+                methodNames = listOf("Transform"),
+                fieldNames = emptyList(),
+                methods = listOf(runtimeMethod)
+            ))
+        ))
+        val plugins = listOf(plugin(
+            "plugins/Example/Example.dll",
+            refs = emptyList(),
+            members = listOf(member(
+                "BepInEx.Api",
+                "BepInEx.Unity.IL2CPP",
+                "Transform",
+                signature = "method[cc=0;generic=0;hasThis=false;explicitThis=false;sentinel=false;return=string;parameters=string]"
+            ))
+        ))
+
+        val report = analyze(runtime, plugins)
+
+        assertEquals(FusionCoreApiFindingType.METHOD_SIGNATURE_MISMATCH, report.apiFindings.single().type)
+        assertTrue(report.apiFindings.single().requestedSignature!!.contains("parameters=string"))
+    }
+
+    @Test
+    fun matchingOverloadIsAcceptedWhenOtherOverloadAlsoExists() {
+        val runtimeMethods = listOf(
+            AssemblyMethodDefinitionEvidence(
+                "Transform",
+                "method[cc=0;generic=0;hasThis=false;explicitThis=false;sentinel=false;return=string;parameters=i4]",
+                true
+            ),
+            AssemblyMethodDefinitionEvidence(
+                "Transform",
+                "method[cc=0;generic=0;hasThis=false;explicitThis=false;sentinel=false;return=string;parameters=string]",
+                true
+            )
+        )
+        val runtime = listOf(identity(
+            "BepInEx.Unity.IL2CPP",
+            "6.0.0.0",
+            "core/BepInEx.Unity.IL2CPP.dll",
+            types = listOf(AssemblyTypeDefinitionEvidence(
+                "BepInEx.Api",
+                listOf("Transform"),
+                emptyList(),
+                methods = runtimeMethods
+            ))
+        ))
+        val plugins = listOf(plugin(
+            "plugins/Example/Example.dll",
+            refs = emptyList(),
+            members = listOf(member(
+                "BepInEx.Api",
+                "BepInEx.Unity.IL2CPP",
+                "Transform",
+                signature = "method[cc=0;generic=0;hasThis=false;explicitThis=false;sentinel=false;return=string;parameters=string]"
+            ))
+        ))
+
+        val report = analyze(runtime, plugins)
+
+        assertTrue(report.apiFindings.isEmpty())
+    }
+
+    @Test
+    fun unsupportedReferenceSignatureDoesNotProduceFalseMismatch() {
+        val runtime = listOf(identity(
+            "BepInEx.Unity.IL2CPP",
+            "6.0.0.0",
+            "core/BepInEx.Unity.IL2CPP.dll",
+            types = listOf(AssemblyTypeDefinitionEvidence(
+                "BepInEx.Api",
+                listOf("Transform"),
+                emptyList(),
+                methods = listOf(AssemblyMethodDefinitionEvidence("Transform", "known", true))
+            ))
+        ))
+        val plugins = listOf(plugin(
+            "plugins/Example/Example.dll",
+            refs = emptyList(),
+            members = listOf(member("BepInEx.Api", "BepInEx.Unity.IL2CPP", "Transform"))
+        ))
+
+        val report = analyze(runtime, plugins)
+
+        assertTrue(report.apiFindings.isEmpty())
+    }
+
+    @Test
+    fun fieldSignatureMismatchIsReported() {
+        val runtime = listOf(identity(
+            "BepInEx.Unity.IL2CPP",
+            "6.0.0.0",
+            "core/BepInEx.Unity.IL2CPP.dll",
+            types = listOf(AssemblyTypeDefinitionEvidence(
+                "BepInEx.Api",
+                emptyList(),
+                listOf("Value"),
+                fields = listOf(AssemblyFieldDefinitionEvidence("Value", "field:i4", true))
+            ))
+        ))
+        val plugins = listOf(plugin(
+            "plugins/Example/Example.dll",
+            refs = emptyList(),
+            members = listOf(member(
+                "BepInEx.Api",
+                "BepInEx.Unity.IL2CPP",
+                "Value",
+                kind = AssemblyMemberKind.FIELD,
+                signature = "field:string"
+            ))
+        ))
+
+        val report = analyze(runtime, plugins)
+
+        assertEquals(FusionCoreApiFindingType.FIELD_SIGNATURE_MISMATCH, report.apiFindings.single().type)
+    }
+
+    @Test
     fun truncatedRuntimeApiSurfaceDoesNotProduceFalseMissingTypeFinding() {
         val runtime = listOf(
             FusionCoreAssemblyIdentity(
@@ -235,8 +365,11 @@ class FusionCoreAssemblyCompatibilityAnalyzerTest {
         type: String,
         assembly: String,
         name: String,
-        kind: AssemblyMemberKind = AssemblyMemberKind.METHOD
-    ) = AssemblyMemberReferenceEvidence(type, assembly, name, kind)
+        kind: AssemblyMemberKind = AssemblyMemberKind.METHOD,
+        signature: String? = null
+    ) = AssemblyMemberReferenceEvidence(
+        type, assembly, name, kind, normalizedSignature = signature
+    )
 
     private fun plugin(
         path: String,
