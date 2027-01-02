@@ -153,3 +153,7 @@ For SNR itself, an official Android-compatible release is already distributed th
 
 ### Phase 14 compatibility and runtime limitations
 A CLR / managed PE header does not prove Android compatibility. A plugin must be built for Android Among Us, the installed game version, FusionCore's BepInEx Fusion fork, and its current .NET / MonoMod stack. The manager does not convert Windows plugins, compile arbitrary C# source, bypass launcher approval, modify the game APK, or guarantee that a copied plugin launches. FusionCore's upstream status and device-specific crash reports must be reviewed before relying on a third-party plugin. Physical-device testing is required before a build can be called runtime-verified.
+
+
+### Phase 14 debug-install note
+The GitHub Actions debug APK uses the application ID `jp.androidmodmanager.phase14` so it can be installed alongside the Phase 13 debug app. The original application ID remains `jp.androidmodmanager` for a future consistently signed release build. The side-by-side Phase 14 app starts with a separate data store; it does not automatically migrate Phase 13 imports, profiles, GitHub settings, or tokens. Use the existing profile backup / restore flow to move profile-associated files, and keep the Phase 13 app installed until any data you need has been transferred.
