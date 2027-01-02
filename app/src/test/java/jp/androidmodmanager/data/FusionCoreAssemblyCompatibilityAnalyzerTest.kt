@@ -256,7 +256,7 @@ class FusionCoreAssemblyCompatibilityAnalyzerTest {
     }
 
     @Test
-    fun unsupportedReferenceSignatureDoesNotProduceFalseMismatch() {
+    fun unsupportedReferenceSignatureIsReportedAsUnknown() {
         val runtime = listOf(identity(
             "BepInEx.Unity.IL2CPP",
             "6.0.0.0",
@@ -276,7 +276,38 @@ class FusionCoreAssemblyCompatibilityAnalyzerTest {
 
         val report = analyze(runtime, plugins)
 
-        assertTrue(report.apiFindings.isEmpty())
+        assertEquals(FusionCoreApiFindingType.MEMBER_SIGNATURE_UNKNOWN, report.apiFindings.single().type)
+        assertTrue(report.apiFindings.single().note.contains("デコードできませんでした"))
+    }
+
+    @Test
+    fun unsupportedTargetDefinitionSignatureIsReportedAsUnknown() {
+        val runtime = listOf(identity(
+            "BepInEx.Unity.IL2CPP",
+            "6.0.0.0",
+            "core/BepInEx.Unity.IL2CPP.dll",
+            types = listOf(AssemblyTypeDefinitionEvidence(
+                "BepInEx.Api",
+                listOf("Transform"),
+                emptyList(),
+                methods = listOf(AssemblyMethodDefinitionEvidence("Transform", null, true))
+            ))
+        ))
+        val plugins = listOf(plugin(
+            "plugins/Example/Example.dll",
+            refs = emptyList(),
+            members = listOf(member(
+                "BepInEx.Api",
+                "BepInEx.Unity.IL2CPP",
+                "Transform",
+                signature = "requested-signature"
+            ))
+        ))
+
+        val report = analyze(runtime, plugins)
+
+        assertEquals(FusionCoreApiFindingType.MEMBER_SIGNATURE_UNKNOWN, report.apiFindings.single().type)
+        assertTrue(report.apiFindings.single().note.contains("オーバーロード署名"))
     }
 
     @Test
