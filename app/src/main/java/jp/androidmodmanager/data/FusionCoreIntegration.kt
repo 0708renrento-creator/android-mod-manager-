@@ -486,8 +486,11 @@ class FusionCoreIntegration(private val context: Context) {
         return bepinex.findFile("plugins")?.takeIf { it.isDirectory }
     }
 
-    private fun readManagedInstallRecords(): List<FusionCoreManagedInstall> =
-        FusionCoreInstallRegistry.decode(preferences.getString(KEY_MANAGED_INSTALLS, null))
+    private fun readManagedInstallRecords(): List<FusionCoreManagedInstall> {
+        val raw = preferences.getString(KEY_MANAGED_INSTALLS, null)
+        return FusionCoreInstallRegistry.decodeOrNull(raw)
+            ?: error("MOD管理記録が破損しているか、未対応の形式です。既存データ保護のため導入・削除を停止しました。設定データを確認するまで再初期化しません")
+    }
 
     private fun saveManagedInstallRecords(records: List<FusionCoreManagedInstall>) {
         val saved = preferences.edit()
