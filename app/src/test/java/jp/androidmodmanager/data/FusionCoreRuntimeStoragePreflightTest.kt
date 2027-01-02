@@ -100,14 +100,10 @@ class FusionCoreRuntimeStoragePreflightTest {
     }
 
     @Test
-    fun reusesExistingRuntimeWithSmallerPrivateReserve() {
-        val required =
-            FusionCoreRuntimeStorageAnalyzer.REUSE_RUNTIME_APP_HEADROOM_BYTES
+    fun keepsFullPrivateReserveEvenWhenRuntimeFilesMayAlreadyExist() {
+        val required = FusionCoreRuntimeStorageAnalyzer.FIRST_LAUNCH_APP_HEADROOM_BYTES
         val report = FusionCoreRuntimeStorageAnalyzer.analyze(
-            evidence(
-                appRuntimeAlreadyExtracted = true,
-                appAvailableBytes = required
-            )
+            evidence(appAvailableBytes = required)
         )
         assertEquals(FusionCoreRuntimeStorageStatus.READY, report.status)
         assertEquals(required, report.requiredAppBytes)
@@ -134,15 +130,13 @@ class FusionCoreRuntimeStoragePreflightTest {
         appStorageWritable: Boolean = true,
         assetBytesToCopy: Long? = 0L,
         externalAvailableBytes: Long = Long.MAX_VALUE,
-        appAvailableBytes: Long = Long.MAX_VALUE,
-        appRuntimeAlreadyExtracted: Boolean = false
+        appAvailableBytes: Long = Long.MAX_VALUE
     ) = FusionCoreRuntimeStorageEvidence(
         externalMounted = externalMounted,
         externalWritable = externalWritable,
         appStorageWritable = appStorageWritable,
         assetBytesToCopy = assetBytesToCopy,
         externalAvailableBytes = externalAvailableBytes,
-        appAvailableBytes = appAvailableBytes,
-        appRuntimeAlreadyExtracted = appRuntimeAlreadyExtracted
+        appAvailableBytes = appAvailableBytes
     )
 }
