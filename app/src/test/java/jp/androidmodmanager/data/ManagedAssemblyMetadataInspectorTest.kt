@@ -18,11 +18,11 @@ class ManagedAssemblyMetadataInspectorTest {
         assertEquals("1.2.3.4", evidence.assemblyVersion)
         assertEquals(listOf(".NETCoreApp,Version=v6.0"), evidence.targetFrameworkMonikers)
         assertEquals(
-            listOf("BepInEx.Unity.IL2CPP", "HarmonyX"),
+            listOf("BepInEx.Unity.IL2CPP", "HarmonyX", "System.Runtime"),
             evidence.referencedAssemblyNames
         )
         assertEquals(
-            listOf("2.0.0.0", "2.5.0.0"),
+            listOf("2.0.0.0", "2.5.0.0", "6.0.0.0"),
             evidence.assemblyReferences.map { it.version }
         )
         val fullPublicKey = ByteArray(64) { (it + 1).toByte() }
@@ -105,6 +105,7 @@ class ManagedAssemblyMetadataInspectorTest {
         val assemblyName = addString("SuperNewRoles")
         val bepinexName = addString("BepInEx.Unity.IL2CPP")
         val harmonyName = addString("HarmonyX")
+        val systemRuntimeName = addString("System.Runtime")
         val greeterName = addString("Greeter")
         val sampleNamespace = addString("Sample.Api")
         val moduleTypeName = addString("<Module>")
@@ -151,7 +152,7 @@ class ManagedAssemblyMetadataInspectorTest {
             writeU32(4) // MemberRef
             writeU32(1) // CustomAttribute
             writeU32(1) // Assembly
-            writeU32(2) // AssemblyRef
+            writeU32(3) // AssemblyRef
 
             // Module row
             writeU16(0)
@@ -161,7 +162,7 @@ class ManagedAssemblyMetadataInspectorTest {
             writeU16(0)
 
             // TypeRef row: System.Runtime.Versioning.TargetFrameworkAttribute
-            writeU16(0)
+            writeU16((3 shl 2) or 2)
             writeU16(typeName)
             writeU16(typeNamespace)
             // TypeRef row: Sample.Api.Greeter from AssemblyRef row 1 (BepInEx)
@@ -216,6 +217,7 @@ class ManagedAssemblyMetadataInspectorTest {
             // AssemblyRef rows: actual name, version and public-key metadata
             writeAssemblyRef(2, 0, 0, 0, bepinexName, flags = 1, keyBlobIndex = publicKeyBlobIndex)
             writeAssemblyRef(2, 5, 0, 0, harmonyName)
+            writeAssemblyRef(6, 0, 0, 0, systemRuntimeName)
         }.toByteArray()
 
         val guidHeap = ByteArray(16)
