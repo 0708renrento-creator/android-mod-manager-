@@ -191,6 +191,7 @@ public final class GameRuntime {
 
         @Override public Activity newActivity(ClassLoader loader, String name, Intent intent)
                 throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+            try {
             intent.setExtrasClassLoader(gameContext.getClassLoader());
             if (!InstrumentationHooks.isDynamicIntent(intent)) return original.newActivity(loader, name, intent);
             Intent target = InstrumentationHooks.resolveOriginalIntent(intent);
@@ -215,6 +216,19 @@ public final class GameRuntime {
             gameActivities.add(activity);
             RuntimeEvidence.recordCurrent("GAME_ACTIVITY_INSTANTIATED", target.getComponent().getClassName());
             return activity;
+            } catch (InstantiationException | IllegalAccessException | ClassNotFoundException | RuntimeException error) {
+                RuntimeEvidence.recordCurrent(
+                        "GAME_ACTIVITY_INSTANTIATION_FAILED",
+                        name + ":" + error.getClass().getSimpleName()
+                );
+                throw error;
+            } catch (Error error) {
+                RuntimeEvidence.recordCurrent(
+                        "GAME_ACTIVITY_INSTANTIATION_FAILED",
+                        name + ":" + error.getClass().getSimpleName()
+                );
+                throw error;
+            }
         }
 
         private void prepare(Activity activity) {
@@ -276,23 +290,53 @@ public final class GameRuntime {
 
         @Override public void callActivityOnCreate(Activity activity, Bundle state) {
             prepare(activity);
-            original.callActivityOnCreate(activity, state);
-            if (gameActivities.contains(activity)) {
-                RuntimeEvidence.recordCurrent("GAME_ACTIVITY_CREATED", activity.getClass().getName());
+            try {
+                original.callActivityOnCreate(activity, state);
+                if (gameActivities.contains(activity)) {
+                    RuntimeEvidence.recordCurrent("GAME_ACTIVITY_CREATED", activity.getClass().getName());
+                }
+            } catch (RuntimeException | Error error) {
+                if (gameActivities.contains(activity)) {
+                    RuntimeEvidence.recordCurrent(
+                            "GAME_ACTIVITY_CREATE_FAILED",
+                            activity.getClass().getName() + ":" + error.getClass().getSimpleName()
+                    );
+                }
+                throw error;
             }
         }
         @Override public void callActivityOnCreate(Activity activity, Bundle state, PersistableBundle persistentState) {
             prepare(activity);
-            original.callActivityOnCreate(activity, state, persistentState);
-            if (gameActivities.contains(activity)) {
-                RuntimeEvidence.recordCurrent("GAME_ACTIVITY_CREATED", activity.getClass().getName());
+            try {
+                original.callActivityOnCreate(activity, state, persistentState);
+                if (gameActivities.contains(activity)) {
+                    RuntimeEvidence.recordCurrent("GAME_ACTIVITY_CREATED", activity.getClass().getName());
+                }
+            } catch (RuntimeException | Error error) {
+                if (gameActivities.contains(activity)) {
+                    RuntimeEvidence.recordCurrent(
+                            "GAME_ACTIVITY_CREATE_FAILED",
+                            activity.getClass().getName() + ":" + error.getClass().getSimpleName()
+                    );
+                }
+                throw error;
             }
         }
         @Override public void callActivityOnResume(Activity activity) {
-            if (gameActivities.contains(activity)) InstrumentationHooks.applyTargetOrientation(activity);
-            original.callActivityOnResume(activity);
-            if (gameActivities.contains(activity)) {
-                RuntimeEvidence.recordCurrent("GAME_ACTIVITY_RESUMED", activity.getClass().getName());
+            try {
+                if (gameActivities.contains(activity)) InstrumentationHooks.applyTargetOrientation(activity);
+                original.callActivityOnResume(activity);
+                if (gameActivities.contains(activity)) {
+                    RuntimeEvidence.recordCurrent("GAME_ACTIVITY_RESUMED", activity.getClass().getName());
+                }
+            } catch (RuntimeException | Error error) {
+                if (gameActivities.contains(activity)) {
+                    RuntimeEvidence.recordCurrent(
+                            "GAME_ACTIVITY_RESUME_FAILED",
+                            activity.getClass().getName() + ":" + error.getClass().getSimpleName()
+                    );
+                }
+                throw error;
             }
         }
         @Override public void callActivityOnNewIntent(Activity activity, Intent intent) {
