@@ -110,6 +110,37 @@ class FusionCoreRuntimeLaunchEvidenceTest {
     }
 
     @Test
+    fun distinguishesNativeLibraryRoutingFailureFromGenericInitializationGap() {
+        val failed = bootstrapEvents() +
+            event("GAME_INSTRUMENTATION_INSTALLED", 10_300L) +
+            event("FUSION_NATIVE_ROUTING_INSTALLING", 10_350L, "com.innersloth.spacemafia") +
+            event("FUSION_NATIVE_ROUTING_FAILED", 10_400L, "IllegalStateException:Cannot configure libraries")
+        assertEquals(
+            FusionCoreRuntimeEvidenceState.FUSION_NATIVE_ROUTING_FAILED,
+            analyze(failed, null, false).state
+        )
+
+        val readyButGameAppMissing = bootstrapEvents() +
+            event("GAME_INSTRUMENTATION_INSTALLED", 10_300L) +
+            event("FUSION_NATIVE_ROUTING_READY", 10_350L, "/data/user/0/jp.androidmodmanager.phase36/code_cache") +
+            event("GAME_APPLICATION_INITIALIZATION_FAILED", 10_400L, "ClassNotFoundException")
+        assertEquals(
+            FusionCoreRuntimeEvidenceState.GAME_APPLICATION_INITIALIZATION_FAILED,
+            analyze(readyButGameAppMissing, null, false).state
+        )
+    }
+
+    @Test
+    fun reportsMissingNativeRoutingCompletionWhenApplicationNeverInitializes() {
+        val raw = bootstrapEvents() +
+            event("GAME_INSTRUMENTATION_INSTALLED", 10_300L)
+        assertEquals(
+            FusionCoreRuntimeEvidenceState.FUSION_NATIVE_INITIALIZATION_INCOMPLETE,
+            analyze(raw, null, false).state
+        )
+    }
+
+    @Test
     fun reportsGameApplicationInitializationFailure() {
         val raw = bootstrapEvents() +
             event("GAME_INSTRUMENTATION_INSTALLED", 10_300L) +
