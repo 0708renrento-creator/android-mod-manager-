@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 37
+# Among Us MOD Manager (Android) — Phase 38
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -455,3 +455,11 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 - Existing FusionCore native path setup behavior is not replaced with a new algorithm; this phase adds observability only. The final success event means path setup finished, not that every native library loaded or Unity/IL2CPP started.
 - Adds regression coverage for native routing ready/failure/missing-event outcomes. No Room schema or MOD installation record format changes.
 - Debug build uses `jp.androidmodmanager.phase37` and `0.37.0-phase37`; earlier phase builds remain side by side.
+
+
+### Phase 38 — runtime event timeline and diagnostic copy
+
+- The runtime report now shows the latest 30 events from the current launch session, including Bootstrap phases, native library routing, game Application initialization, and game Activity lifecycle.
+- Adds a one-tap copy action for the runtime report. It combines the current status, phase/event timeline, plugin discovery/load records, errors and warnings, crash excerpt, and bounded BepInEx log excerpt into clipboard text.
+- Event output stays bounded and does not include game chat, user account credentials, or message content. The copy is initiated only when the user presses the diagnostic copy button.
+- Debug package uses `jp.androidmodmanager.phase38` and `0.38.0-phase38`; previous phase apps remain side by side.
