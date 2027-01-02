@@ -3,6 +3,9 @@ package jp.androidmodmanager
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
 import android.text.Editable
 import android.text.TextWatcher
 import android.widget.TextView
@@ -18,6 +21,8 @@ import dev.allofus.fusioncore.tools.RuntimeEvidence
  * deliberately swaps the Activity's Application instance to the game's Application.
  */
 class FusionCoreRuntimeApplication : Application(), Application.ActivityLifecycleCallbacks {
+    private val cleanupHandler = Handler(Looper.getMainLooper())
+
     override fun onCreate() {
         super.onCreate()
         registerActivityLifecycleCallbacks(this)
@@ -90,8 +95,18 @@ class FusionCoreRuntimeApplication : Application(), Application.ActivityLifecycl
 
     override fun onActivityDestroyed(activity: Activity) {
         when (activity.javaClass.name) {
-            BootstrapActivity::class.java.name ->
+            BootstrapActivity::class.java.name -> {
                 RuntimeEvidence.recordCurrent("BOOTSTRAP_ACTIVITY_DESTROYED", activity.javaClass.name)
+                cleanupHandler.postDelayed({
+                    if (RuntimeEvidence.currentSessionHasEvent("BOOTSTRAP_PHASE_ERROR")) {
+                        RuntimeEvidence.recordCurrent(
+                            "BOOTSTRAP_FAILURE_PROCESS_RESET",
+                            "failed Bootstrap process restarted cleanly for the next attempt"
+                        )
+                        Process.killProcess(Process.myPid())
+                    }
+                }, 2_000L)
+            }
             StubActivity::class.java.name,
             SecondaryStubActivity::class.java.name ->
                 RuntimeEvidence.recordCurrent("FALLBACK_STUB_DESTROYED", activity.javaClass.name)
