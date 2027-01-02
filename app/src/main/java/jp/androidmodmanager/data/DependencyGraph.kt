@@ -209,10 +209,20 @@ object DependencyGraphBuilder {
             status = status
         )
 
-    private fun isWindowsBinary(file: ImportedFile, metadata: ModMetadata): Boolean =
-        file.fileType.equals("DLL", true) ||
-            metadata.detectedFormat.contains("windows pe", ignoreCase = true) ||
-            metadata.detectedComponents.contains(".dll", ignoreCase = true)
+    private fun isWindowsBinary(file: ImportedFile, metadata: ModMetadata): Boolean {
+        val isVerifiedAumod =
+            file.fileType.equals("AUMOD", ignoreCase = true) &&
+                metadata.detectedFormat.equals("AUMOD Android MOD package", ignoreCase = true) &&
+                metadata.loader.equals("BepInEx Fusion", ignoreCase = true) &&
+                metadata.detectedComponents.lineSequence().any {
+                    it.trim().equals("AUMOD format: v1 verified", ignoreCase = true)
+                }
+        return !isVerifiedAumod && (
+            file.fileType.equals("DLL", true) ||
+                metadata.detectedFormat.contains("windows pe", ignoreCase = true) ||
+                metadata.detectedComponents.contains(".dll", ignoreCase = true)
+            )
+    }
 
     private val SUPPORTED_TYPES = setOf("DLL", "ZIP", "AUMOD", "APK", "JSON", "XML", "ARCHIVE")
     private val DEPENDENCY_TYPES = setOf("ZIP", "AUMOD", "APK", "JSON", "XML", "ARCHIVE")
