@@ -175,8 +175,8 @@ class FusionCoreIntegration(private val context: Context) {
             ?: error("FusionCoreの保存先ファイルを開けません")
         val digest = MessageDigest.getInstance("SHA-256")
         var copied = 0L
-        File(source.absolutePath).inputStream().use { input ->
-            output.use { target ->
+        output.use { target ->
+            File(source.absolutePath).inputStream().use { input ->
                 copyAndDigest(input, target, digest) { count -> copied += count }
                 target.flush()
             }
