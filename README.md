@@ -240,6 +240,7 @@ A successful Chainloader log is not proof that every MOD feature works in-game. 
 - Replaces string-only dependency guesses with bounded ECMA-335 metadata parsing for valid managed PE files.
 - Maps PE section RVAs to file offsets and reads the CLR metadata root and the `#~` / `#-`, `#Strings`, and `#Blob` streams without loading or executing the DLL.
 - Reads the Assembly identity and AssemblyRef table entries, including reference name, four-part version, culture, flags, and public-key/token blob when present.
+- Converts full AssemblyRef public-key blobs into fixed-size SHA-1 public-key tokens; malformed token blobs are omitted instead of being expanded into large persisted strings.
 - Resolves the assembly-level `System.Runtime.Versioning.TargetFrameworkAttribute` through TypeRef, MemberRef, and CustomAttribute metadata.
 - Keeps a bounded string-only fallback for incomplete or non-managed input, but labels it as unverified string evidence instead of an actual assembly reference.
 - Enforces bounds on metadata stream sizes, table row counts, heap reads, strings, blobs, and the number of displayed references.
@@ -259,6 +260,7 @@ A successful Chainloader log is not proof that every MOD feature works in-game. 
 - Filters common .NET framework references from the missing-folder list to avoid presenting normal framework assemblies as absent just because they are not stored in BepInEx/core or interop.
 - Makes the scan read-only and bounded: at most 400 DLLs, 8 MB read per DLL, 128 MB total data, 8,000 filesystem nodes, and 16 directory levels.
 - Adds a mobile-friendly diagnostic card to MOD management with scanned counts, findings, skipped files, and scan time.
+- Fixes profile duplicate detection to prioritize stable MOD IDs; display names are only a fallback when an ID is absent, so separate MOD IDs with the same display name are not blocked.
 - Missing references are labelled as not found in the scanned folders, not as a confirmed missing dependency. Version differences do not automatically block installation.
 - No Room schema migration. Existing imports, profiles, backups, GitHub settings, FusionCore install registry, and old phase apps are preserved.
 - Debug builds use the separate `.phase22` application ID.
