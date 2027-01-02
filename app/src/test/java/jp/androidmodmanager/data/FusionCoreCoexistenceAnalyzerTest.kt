@@ -84,6 +84,38 @@ class FusionCoreCoexistenceAnalyzerTest {
     }
 
     @Test
+    fun aumodDeclaredManagedAssembliesAreIncludedInDllCollisionChecks() {
+        val metadata = ModMetadata(
+            fileId = "incoming",
+            analyzedAt = 1L,
+            detectedFormat = "AUMOD Android MOD package",
+            modName = "Incoming AUMOD",
+            version = "1.0.0",
+            author = "Test",
+            gameVersion = "2026.1",
+            loader = "BepInEx Fusion",
+            architecture = "arm64-v8a",
+            managedAssembly = true,
+            manifestPath = "aumod.json",
+            detectedComponents = "AUMOD entrypoint: payload/Plugin.dll\n" +
+                "AUMOD managed-library: libraries/SharedCore.dll",
+            warnings = "",
+            modId = "incoming.mod",
+            dependenciesJson = "[]"
+        )
+        val incoming = FusionCoreModSnapshot.fromMetadata(metadata)
+        val result = FusionCoreCoexistenceAnalyzer.inspect(
+            incoming = incoming,
+            installed = listOf(mod("existing.mod", dllNames = listOf("SharedCore.dll")))
+        )
+
+        assertEquals(listOf("Plugin.dll", "SharedCore.dll"), incoming.dllNames)
+        assertTrue(result.issues.any {
+            it.title == "同名DLLを検出" && it.evidence?.contains("SharedCore.dll") == true
+        })
+    }
+
+    @Test
     fun requiredDependencyVersionMismatchBlocksCoexistence() {
         val result = FusionCoreCoexistenceAnalyzer.inspect(
             incoming = mod("alpha", dependencies = """[{"name":"corelib","version":">=2.0.0"}]"""),
