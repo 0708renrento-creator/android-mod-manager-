@@ -50,7 +50,17 @@ class ManagedAssemblyMetadataInspectorTest {
             listOf(BepInPluginAttributeEvidence("Sample.Api.Greeter", "sample.plugin", "Sample Plugin", "1.2.3", true)),
             evidence.bepInPluginAttributes
         )
-        assertEquals(setOf(".ctor", "Initialize"), greeter.methodNames.toSet())
+        assertEquals(setOf(".ctor", "Initialize", "Load"), greeter.methodNames.toSet())
+        val load = greeter.methods.first { it.name == "Load" }
+        assertTrue(load.isPublic)
+        assertFalse(load.isStatic)
+        assertFalse(load.isAbstract)
+        assertTrue(load.isVirtual)
+        assertFalse(load.isNewSlot)
+        assertEquals(
+            "method[cc=0;generic=0;hasThis=true;explicitThis=false;sentinel=false;return=void;parameters=]",
+            load.normalizedSignature
+        )
         assertEquals(
             listOf(".ctor", ".ctor", "Initialize", "MissingMethod", ".ctor"),
             evidence.memberReferences.map { it.memberName }
@@ -62,9 +72,10 @@ class ManagedAssemblyMetadataInspectorTest {
         })
         val voidNoArgs = "method[cc=0;generic=0;hasThis=false;explicitThis=false;sentinel=false;return=void;parameters=]"
         assertTrue(evidence.memberReferences.all { it.normalizedSignature == voidNoArgs })
-        assertTrue(greeter.methods.all {
+        assertTrue(greeter.methods.filter { it.name != "Load" }.all {
             it.normalizedSignature == voidNoArgs && it.externallyVisible
         })
+        assertTrue(greeter.methods.all { it.externallyVisible })
         assertTrue(evidence.memberReferences.all { it.signatureFingerprint?.length == 64 })
     }
 
@@ -147,6 +158,7 @@ class ManagedAssemblyMetadataInspectorTest {
         val greeterCtorName = addString(".ctor")
         val initializeName = addString("Initialize")
         val missingMethodName = addString("MissingMethod")
+        val loadMethodName = addString("Load")
 
         val targetFramework = ".NETCoreApp,Version=v6.0".toByteArray(StandardCharsets.UTF_8)
         val attributeBlob = ByteArrayOutputStream().apply {
@@ -169,6 +181,10 @@ class ManagedAssemblyMetadataInspectorTest {
         val methodSignatureIndex = blobs.size()
         blobs.writeCompressed(methodSignature.size)
         blobs.write(methodSignature)
+        val loadMethodSignature = byteArrayOf(0x20, 0x00, 0x01)
+        val loadMethodSignatureIndex = blobs.size()
+        blobs.writeCompressed(loadMethodSignature.size)
+        blobs.write(loadMethodSignature)
         val pluginAttributeBlob = ByteArrayOutputStream().apply {
             writeU16(1) // CustomAttribute prolog
             writeSerString("sample.plugin")
@@ -193,7 +209,7 @@ class ManagedAssemblyMetadataInspectorTest {
             writeU32(1) // Module
             writeU32(4) // TypeRef
             writeU32(2) // TypeDef
-            writeU32(2) // MethodDef
+            writeU32(3) // MethodDef
             writeU32(5) // MemberRef
             writeU32(2) // CustomAttribute
             writeU32(1) // Assembly
@@ -240,6 +256,7 @@ class ManagedAssemblyMetadataInspectorTest {
             // MethodDef rows for Sample.Api.Greeter
             writeMethodDef(greeterCtorName, methodSignatureIndex, if (pinvokeMethod) 0x2006 else 0x0006)
             writeMethodDef(initializeName, methodSignatureIndex)
+            writeMethodDef(loadMethodName, loadMethodSignatureIndex, 0x00c6) // public virtual override, not newslot
 
             // MemberRef rows: TFA::.ctor, Greeter::.ctor, Greeter.Initialize, Greeter.MissingMethod
             writeU16((1 shl 3) or 1)
