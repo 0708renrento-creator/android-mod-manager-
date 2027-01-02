@@ -174,13 +174,12 @@ internal object AumodBepInExEntrypointAnalyzer {
         }
 
         val candidates = entryMetadata.typeDefinitions.filter {
-            it.fullName in pluginAttributeTypes &&
-                it.isPublic && !it.isAbstract && !it.isInterface
+            it.fullName in pluginAttributeTypes && !it.isAbstract && !it.isInterface
         }
         if (candidates.isEmpty()) {
             return report(
                 AumodEntrypointStatus.NO_CONCRETE_PLUGIN_CLASS,
-                "BepInPlugin属性はありますが、publicで具体的なプラグインクラスがありません。"
+                "BepInPlugin属性はありますが、abstract/interfaceではない具体的なプラグインクラスがありません。"
             )
         }
         val instantiableCandidates = candidates.filter(::hasPublicParameterlessConstructor)
@@ -234,12 +233,12 @@ internal object AumodBepInExEntrypointAnalyzer {
             return report(AumodEntrypointStatus.BEPINPLUGIN_ATTRIBUTE_MISSING, "BepInPlugin属性付きクラスがありません。")
         }
         val candidates = entry.typeDefinitions.filter {
-            it.fullName in attributes && it.isPublic && !it.isAbstract && !it.isInterface
+            it.fullName in attributes && !it.isAbstract && !it.isInterface
         }
         if (candidates.isEmpty()) {
             return report(
                 AumodEntrypointStatus.NO_CONCRETE_PLUGIN_CLASS,
-                "publicで具体的なBepInPluginクラスがありません。"
+                "abstract/interfaceではない具体的なBepInPluginクラスがありません。"
             )
         }
         val instantiableCandidates = candidates.filter(::hasPublicParameterlessConstructor)
