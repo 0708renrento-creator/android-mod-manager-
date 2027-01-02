@@ -1,0 +1,342 @@
+package jp.androidmodmanager.data
+
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.zip.ZipFile
+
+internal enum class AumodEntrypointStatus {
+    VERIFIED_BEPINEX_IL2CPP_PLUGIN,
+    INVALID_PACKAGE_PAYLOAD,
+    ENTRYPOINT_TOO_LARGE_TO_INSPECT,
+    ENTRYPOINT_METADATA_UNKNOWN,
+    BEPINPLUGIN_ATTRIBUTE_MISSING,
+    NO_CONCRETE_PLUGIN_CLASS,
+    NOT_BEPINEX_IL2CPP_PLUGIN,
+    BASE_TYPE_CHAIN_UNKNOWN
+}
+
+internal data class AumodBepInExEntrypointReport(
+    val status: AumodEntrypointStatus,
+    val pluginTypes: List<String>,
+    val details: String
+) {
+    val isVerified: Boolean
+        get() = status == AumodEntrypointStatus.VERIFIED_BEPINEX_IL2CPP_PLUGIN
+}
+
+/**
+ * Verifies the part of BepInEx's documented IL2CPP discovery contract that can be
+ * established from ECMA-335 metadata without loading the assembly:
+ * - a concrete type has [BepInPlugin] metadata;
+ * - that type inherits BepInEx.Unity.IL2CPP.BasePlugin, directly or through
+ *   another managed assembly included in the same AUMOD package.
+ *
+ * Anything that cannot be resolved statically remains Unknown and is not treated as
+ * a valid plugin. This is a deployment gate, not a guarantee of runtime compatibility.
+ */
+internal object AumodBepInExEntrypointAnalyzer {
+    private const val BASE_PLUGIN_TYPE = "BepInEx.Unity.IL2CPP.BasePlugin"
+    private const val BASE_PLUGIN_ASSEMBLY = "BepInEx.Unity.IL2CPP"
+    private const val MAX_SINGLE_ASSEMBLY_BYTES = 8L * 1024L * 1024L
+    private const val MAX_TOTAL_ASSEMBLY_BYTES = 32L * 1024L * 1024L
+    private const val MAX_ASSEMBLIES = 16
+
+    private enum class InheritanceResult { YES, NO, UNKNOWN }
+
+    fun inspectArchive(
+        archiveFile: File,
+        inspection: AumodPackageInspection
+    ): AumodBepInExEntrypointReport {
+        if (!archiveFile.isFile) {
+            return report(AumodEntrypointStatus.INVALID_PACKAGE_PAYLOAD, "AUMODアーカイブが見つかりません。")
+        }
+
+        val managedDeclarations = inspection.manifest.files.filter {
+            it.role == "entrypoint" || it.role == "managed-library"
+        }
+        if (managedDeclarations.isEmpty() || managedDeclarations.size > MAX_ASSEMBLIES) {
+            return report(
+                AumodEntrypointStatus.ENTRYPOINT_METADATA_UNKNOWN,
+                "AUMODのmanaged assembly一覧が空、または解析上限を超えています。"
+            )
+        }
+
+        val entryPath = inspection.manifest.entryAssembly
+        val entryDeclaration = managedDeclarations.singleOrNull { it.path == entryPath }
+            ?: return report(
+                AumodEntrypointStatus.INVALID_PACKAGE_PAYLOAD,
+                "manifestのentryAssemblyとmanaged assembly宣言が一致しません。"
+            )
+
+        val evidenceByAssemblyName = linkedMapOf<String, ManagedAssemblyMetadataEvidence>()
+        var totalRead = 0L
+        try {
+            ZipFile(archiveFile).use { zip ->
+                for (declaration in managedDeclarations) {
+                    val entry = zip.getEntry(declaration.path)
+                        ?: return report(
+                            AumodEntrypointStatus.INVALID_PACKAGE_PAYLOAD,
+                            "managed assemblyがZIP内にありません：${declaration.path}"
+                        )
+                    if (entry.isDirectory || entry.size !in 1L..MAX_SINGLE_ASSEMBLY_BYTES) {
+                        return report(
+                            AumodEntrypointStatus.ENTRYPOINT_TOO_LARGE_TO_INSPECT,
+                            "assemblyが現在の安全な解析上限（1件8MiB）を超えているか、ファイルではありません：${declaration.path}"
+                        )
+                    }
+                    totalRead += entry.size
+                    if (totalRead > MAX_TOTAL_ASSEMBLY_BYTES) {
+                        return report(
+                            AumodEntrypointStatus.ENTRYPOINT_TOO_LARGE_TO_INSPECT,
+                            "managed assemblyの合計が解析上限（32MiB）を超えています。"
+                        )
+                    }
+                    val bytes = zip.getInputStream(entry).use { input ->
+                        val output = ByteArrayOutputStream(minOf(entry.size.toInt(), 64 * 1024))
+                        val buffer = ByteArray(32 * 1024)
+                        var countTotal = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (count == 0) continue
+                            countTotal += count
+                            if (countTotal > MAX_SINGLE_ASSEMBLY_BYTES) {
+                                return report(
+                                    AumodEntrypointStatus.ENTRYPOINT_TOO_LARGE_TO_INSPECT,
+                                    "展開後assemblyが解析上限（8MiB）を超えています：${declaration.path}"
+                                )
+                            }
+                            output.write(buffer, 0, count)
+                        }
+                        if (countTotal != entry.size) {
+                            return report(
+                                AumodEntrypointStatus.INVALID_PACKAGE_PAYLOAD,
+                                "ZIP中央ディレクトリのサイズと読み取りサイズが一致しません：${declaration.path}"
+                            )
+                        }
+                        output.toByteArray()
+                    }
+                    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                        .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
+                    if (!digest.equals(declaration.sha256, ignoreCase = true)) {
+                        return report(
+                            AumodEntrypointStatus.INVALID_PACKAGE_PAYLOAD,
+                            "assemblyのSHA-256がmanifestと一致しません：${declaration.path}"
+                        )
+                    }
+
+                    val evidence = ManagedAssemblyMetadataInspector.inspect(bytes)
+                    if (!evidence.metadataParsed || !evidence.apiSurfaceComplete ||
+                        evidence.assemblyName.isNullOrBlank()
+                    ) {
+                        return report(
+                            AumodEntrypointStatus.ENTRYPOINT_METADATA_UNKNOWN,
+                            "BepInExプラグイン型の継承関係を完全に検証できませんでした：${declaration.path}"
+                        )
+                    }
+                    val key = evidence.assemblyName.lowercase(Locale.ROOT)
+                    if (evidenceByAssemblyName.put(key, evidence) != null) {
+                        return report(
+                            AumodEntrypointStatus.INVALID_PACKAGE_PAYLOAD,
+                            "同じAssembly名を持つmanaged DLLが複数あります：${evidence.assemblyName}"
+                        )
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            return report(
+                AumodEntrypointStatus.INVALID_PACKAGE_PAYLOAD,
+                "AUMODのentrypoint metadataを読み取れませんでした：${error.message ?: error.javaClass.simpleName}"
+            )
+        }
+
+        val entryEvidence = inspection.manifest.files
+            .singleOrNull { it.path == entryPath }
+            ?.let { declaration ->
+                // Assembly names come from metadata, not from filenames.
+                evidenceByAssemblyName.values.firstOrNull { evidence ->
+                    evidence.assemblyName?.equals(
+                        declaration.path.substringAfterLast('/').substringBeforeLast('.'),
+                        ignoreCase = true
+                    ) == true
+                }
+            }
+            ?: run {
+                // The assembly's internal identity may differ from its file name.
+                // Resolve the unique metadata set containing the entrypoint's type rows by
+                // re-reading the entrypoint path directly, bounded by the same limit.
+                readEntrypointEvidence(archiveFile, entryDeclaration)
+            }
+
+        if (entryEvidence == null || !entryEvidence.metadataParsed || !entryEvidence.apiSurfaceComplete) {
+            return report(
+                AumodEntrypointStatus.ENTRYPOINT_METADATA_UNKNOWN,
+                "entryAssemblyのCLR metadataを完全に確認できませんでした。"
+            )
+        }
+
+        val pluginAttributeTypes = entryEvidence.bepInPluginAttributedTypeNames.toSet()
+        if (pluginAttributeTypes.isEmpty()) {
+            return report(
+                AumodEntrypointStatus.BEPINPLUGIN_ATTRIBUTE_MISSING,
+                "entryAssemblyにBepInEx.BepInPlugin属性を持つクラスが見つかりません。BepInEx ChainloaderはこのDLLをプラグインとして認識できません。"
+            )
+        }
+
+        val candidates = entryEvidence.typeDefinitions.filter {
+            it.fullName in pluginAttributeTypes && !it.isAbstract && !it.isInterface
+        }
+        if (candidates.isEmpty()) {
+            return report(
+                AumodEntrypointStatus.NO_CONCRETE_PLUGIN_CLASS,
+                "BepInPlugin属性はありますが、abstract/interfaceではないプラグインクラスがありません。"
+            )
+        }
+
+        val allEvidence = evidenceByAssemblyName.values.toList()
+        val verified = mutableListOf<String>()
+        var unknown = false
+        candidates.forEach { candidate ->
+            when (inheritsBasePlugin(entryEvidence, candidate, allEvidence, mutableSetOf(), 0)) {
+                InheritanceResult.YES -> verified += candidate.fullName
+                InheritanceResult.UNKNOWN -> unknown = true
+                InheritanceResult.NO -> Unit
+            }
+        }
+
+        if (verified.isNotEmpty()) {
+            return report(
+                AumodEntrypointStatus.VERIFIED_BEPINEX_IL2CPP_PLUGIN,
+                "BepInPlugin属性付きの具体クラスがBepInEx.Unity.IL2CPP.BasePluginを継承していることを確認しました。",
+                verified.distinct()
+            )
+        }
+        if (unknown) {
+            return report(
+                AumodEntrypointStatus.BASE_TYPE_CHAIN_UNKNOWN,
+                "BepInPlugin属性付きクラスはありますが、BasePluginまでの継承経路を完全には解決できません。"
+            )
+        }
+        return report(
+            AumodEntrypointStatus.NOT_BEPINEX_IL2CPP_PLUGIN,
+            "BepInPlugin属性付きクラスはありますが、BepInEx.Unity.IL2CPP.BasePluginを継承していません。別のローダー向けDLLの可能性があります。"
+        )
+    }
+
+    /** Pure metadata resolver used by archive inspection and unit tests. */
+    internal fun analyzeMetadata(
+        entry: ManagedAssemblyMetadataEvidence,
+        managedLibraries: List<ManagedAssemblyMetadataEvidence> = emptyList()
+    ): AumodBepInExEntrypointReport {
+        if (!entry.metadataParsed || !entry.apiSurfaceComplete || entry.assemblyName.isNullOrBlank()) {
+            return report(AumodEntrypointStatus.ENTRYPOINT_METADATA_UNKNOWN, "entryAssemblyのCLR metadataが不完全です。")
+        }
+        val attributes = entry.bepInPluginAttributedTypeNames.toSet()
+        if (attributes.isEmpty()) {
+            return report(AumodEntrypointStatus.BEPINPLUGIN_ATTRIBUTE_MISSING, "BepInPlugin属性付きクラスがありません。")
+        }
+        val candidates = entry.typeDefinitions.filter {
+            it.fullName in attributes && !it.isAbstract && !it.isInterface
+        }
+        if (candidates.isEmpty()) {
+            return report(AumodEntrypointStatus.NO_CONCRETE_PLUGIN_CLASS, "具体的なBepInPluginクラスがありません。")
+        }
+        val all = listOf(entry) + managedLibraries
+        val verified = mutableListOf<String>()
+        var unknown = false
+        candidates.forEach { candidate ->
+            when (inheritsBasePlugin(entry, candidate, all, mutableSetOf(), 0)) {
+                InheritanceResult.YES -> verified += candidate.fullName
+                InheritanceResult.UNKNOWN -> unknown = true
+                InheritanceResult.NO -> Unit
+            }
+        }
+        return when {
+            verified.isNotEmpty() -> report(
+                AumodEntrypointStatus.VERIFIED_BEPINEX_IL2CPP_PLUGIN,
+                "BepInPlugin属性付きの具体クラスがBepInEx.Unity.IL2CPP.BasePluginを継承しています。",
+                verified.distinct()
+            )
+            unknown -> report(
+                AumodEntrypointStatus.BASE_TYPE_CHAIN_UNKNOWN,
+                "BasePluginまでの継承経路を解決できませんでした。"
+            )
+            else -> report(
+                AumodEntrypointStatus.NOT_BEPINEX_IL2CPP_PLUGIN,
+                "クラスの継承経路がBepInEx.Unity.IL2CPP.BasePluginに到達しません。"
+            )
+        }
+    }
+
+    private fun inheritsBasePlugin(
+        currentAssembly: ManagedAssemblyMetadataEvidence,
+        currentType: AssemblyTypeDefinitionEvidence,
+        assemblies: List<ManagedAssemblyMetadataEvidence>,
+        visited: MutableSet<String>,
+        depth: Int
+    ): InheritanceResult {
+        if (depth > 32) return InheritanceResult.UNKNOWN
+        val currentIdentity = (currentAssembly.assemblyName.orEmpty() + "!" + currentType.fullName)
+            .lowercase(Locale.ROOT)
+        if (!visited.add(currentIdentity)) return InheritanceResult.UNKNOWN
+
+        val baseName = currentType.baseTypeFullName ?: return if (currentType.baseTypeIsUnknown) {
+            InheritanceResult.UNKNOWN
+        } else {
+            InheritanceResult.NO // A TypeDef with a null Extends column has no base class.
+        }
+        val baseAssembly = currentType.baseTypeAssemblyName
+        if (baseName == BASE_PLUGIN_TYPE &&
+            baseAssembly.equals(BASE_PLUGIN_ASSEMBLY, ignoreCase = true)
+        ) return InheritanceResult.YES
+        if (baseName == "System.Object" || baseName == "System.ValueType" || baseName == "System.Enum") {
+            return InheritanceResult.NO
+        }
+
+        val owner = if (baseAssembly.isNullOrBlank() ||
+            baseAssembly.equals(currentAssembly.assemblyName, ignoreCase = true)
+        ) {
+            currentAssembly
+        } else {
+            assemblies.singleOrNull {
+                it.assemblyName.equals(baseAssembly, ignoreCase = true)
+            } ?: return InheritanceResult.UNKNOWN
+        }
+        val parent = owner.typeDefinitions.singleOrNull { it.fullName == baseName }
+            ?: return InheritanceResult.UNKNOWN
+        return inheritsBasePlugin(owner, parent, assemblies, visited, depth + 1)
+    }
+
+    private fun readEntrypointEvidence(
+        archiveFile: File,
+        declaration: AumodFileDeclaration
+    ): ManagedAssemblyMetadataEvidence? = runCatching {
+        ZipFile(archiveFile).use { zip ->
+            val entry = zip.getEntry(declaration.path) ?: return null
+            if (entry.size !in 1L..MAX_SINGLE_ASSEMBLY_BYTES) return null
+            val bytes = zip.getInputStream(entry).use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(32 * 1024)
+                var total = 0L
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count == 0) continue
+                    total += count
+                    if (total > MAX_SINGLE_ASSEMBLY_BYTES) return null
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            }
+            ManagedAssemblyMetadataInspector.inspect(bytes)
+        }
+    }.getOrNull()
+
+    private fun report(
+        status: AumodEntrypointStatus,
+        details: String,
+        pluginTypes: List<String> = emptyList()
+    ) = AumodBepInExEntrypointReport(status, pluginTypes.take(32), details)
+}
