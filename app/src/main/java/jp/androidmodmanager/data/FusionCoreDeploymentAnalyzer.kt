@@ -68,6 +68,13 @@ object FusionCoreDeploymentAnalyzer {
             .filter(String::isNotBlank)
             .toList()
 
+        if (isAumod && components.none { it.equals("AUMOD format: v1 verified", ignoreCase = true) }) {
+            blocking(
+                "AUMODの検証記録がありません",
+                "AUMODマニフェストと全payloadのハッシュ検証を確認できないため、導入を停止しました。もう一度AUMODを解析してください。"
+            )
+        }
+
         val nativeDlls = components.filter { it.startsWith("Native PE DLL:", ignoreCase = true) }
         if (nativeDlls.isNotEmpty() || metadata.managedAssembly == false) {
             blocking(
