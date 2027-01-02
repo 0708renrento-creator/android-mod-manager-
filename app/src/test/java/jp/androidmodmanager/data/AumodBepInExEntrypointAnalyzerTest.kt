@@ -93,6 +93,46 @@ class AumodBepInExEntrypointAnalyzerTest {
     }
 
     @Test
+    fun acceptsBepInExSemanticVersionAndLegacySystemVersionFallbacks() {
+        val plugin = type(
+            "Plugin",
+            "BepInEx.Unity.IL2CPP.BasePlugin",
+            "BepInEx.Unity.IL2CPP"
+        )
+        val semver = metadata("SampleMod", plugin, listOf("Plugin")).copy(
+            bepInPluginAttributes = listOf(
+                BepInPluginAttributeEvidence(
+                    "Plugin",
+                    "sample.plugin",
+                    "Sample Plugin",
+                    "1.2.3-beta.1+build.7",
+                    true
+                )
+            )
+        )
+        assertEquals(
+            AumodEntrypointStatus.VERIFIED_BEPINEX_IL2CPP_PLUGIN,
+            AumodBepInExEntrypointAnalyzer.analyzeMetadata(semver).status
+        )
+
+        val legacy = metadata("SampleMod", plugin, listOf("Plugin")).copy(
+            bepInPluginAttributes = listOf(
+                BepInPluginAttributeEvidence(
+                    "Plugin",
+                    "sample.plugin",
+                    "Sample Plugin",
+                    "01.02.003.0004",
+                    true
+                )
+            )
+        )
+        assertEquals(
+            AumodEntrypointStatus.VERIFIED_BEPINEX_IL2CPP_PLUGIN,
+            AumodBepInExEntrypointAnalyzer.analyzeMetadata(legacy).status
+        )
+    }
+
+    @Test
     fun treatsUndecodableBepInPluginConstructorArgumentsAsUnknown() {
         val validPlugin = type(
             "Plugin",
