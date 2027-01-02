@@ -118,7 +118,7 @@ class FusionCoreRuntimeStoragePreflightTest {
         val report = FusionCoreRuntimeStorageAnalyzer.analyze(
             evidence(
                 assetBytesToCopy = Long.MAX_VALUE,
-                externalAvailableBytes = Long.MAX_VALUE
+                externalAvailableBytes = Long.MAX_VALUE - 1L
             )
         )
         assertEquals(
