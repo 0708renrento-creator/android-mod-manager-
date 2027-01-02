@@ -1,6 +1,10 @@
 package jp.androidmodmanager.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
@@ -1365,6 +1369,7 @@ private fun FusionCoreRuntimeReportCard(
     storageConfigured: Boolean,
     onInspect: () -> Unit
 ) {
+    val context = LocalContext.current
     Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1372,8 +1377,50 @@ private fun FusionCoreRuntimeReportCard(
                     Text("FusionCore 実行ログ診断", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text("Among UsをFusionCoreから起動した後、ログからMODの検出・読み込みエラーを確認します。", color = muted, style = MaterialTheme.typography.bodySmall)
                 }
-                OutlinedButton(onClick = onInspect, enabled = storageConfigured && !loading) {
-                    Text(if (loading) "確認中…" else "ログを確認")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = onInspect, enabled = storageConfigured && !loading) {
+                        Text(if (loading) "確認中…" else "ログを確認")
+                    }
+                    if (report != null) {
+                        OutlinedButton(
+                            onClick = {
+                                val diagnostic = buildString {
+                                    append("FusionCore runtime diagnostic\\n")
+                                    append("Status: ").append(report.status).append("\\n")
+                                    append(report.details).append("\\n")
+                                    report.sourceFileName?.let { append("Log: ").append(it).append("\\n") }
+                                    report.pluginsDiscovered?.let { append("Plugins discovered: ").append(it).append("\\n") }
+                                    if (report.pluginLoadAttempts.isNotEmpty()) {
+                                        append("Plugin load attempts:\\n")
+                                        report.pluginLoadAttempts.forEach { append("- ").append(it).append("\\n") }
+                                    }
+                                    if (report.pluginLoadFailures.isNotEmpty()) {
+                                        append("Plugin load failures:\\n")
+                                        report.pluginLoadFailures.forEach { append("- ").append(it).append("\\n") }
+                                    }
+                                    if (report.errorLines.isNotEmpty()) {
+                                        append("Errors / warnings:\\n")
+                                        report.errorLines.forEach { append(it).append("\\n") }
+                                    }
+                                    if (report.crashExcerpt.isNotBlank()) {
+                                        append("Crash excerpt:\\n").append(report.crashExcerpt).append("\\n")
+                                    }
+                                    if (report.logExcerpt.isNotBlank()) {
+                                        append("BepInEx log excerpt:\\n").append(report.logExcerpt).append("\\n")
+                                    }
+                                }
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                if (clipboard != null) {
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("FusionCore diagnostic", diagnostic))
+                                    Toast.makeText(context, "診断内容をコピーしました。", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "クリップボードを利用できません。", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        ) {
+                            Text("診断をコピー")
+                        }
+                    }
                 }
             }
             Text(
