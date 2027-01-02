@@ -107,7 +107,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
     var fusionLaunchPreflight by remember { mutableStateOf<FusionCoreLaunchPreflightReport?>(null) }
     var fusionLaunchPreflightLoading by remember { mutableStateOf(false) }
     var pendingFusionInstall by remember { mutableStateOf<Pair<ImportedFile, ModMetadata>?>(null) }
-    var pendingFusionPackage by remember { mutableStateOf<Pair<ImportedFile, FusionCoreDeploymentPreflight>?>(null) }
+    var pendingFusionPackage by remember { mutableStateOf<Triple<ImportedFile, FusionCoreDeploymentPreflight, ModMetadata>?>(null) }
     var pendingFusionUninstall by remember { mutableStateOf<FusionCoreInstalledPlugin?>(null) }
     var installedFusionPlugins by remember { mutableStateOf(emptyList<FusionCoreInstalledPlugin>()) }
     var fusionCorePluginsLoading by remember { mutableStateOf(false) }
@@ -479,7 +479,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                                         metadata,
                                         freshGameStatus.versionName.takeIf { freshGameStatus.installed }
                                     )
-                                    pendingFusionPackage = file to report
+                                    pendingFusionPackage = Triple(file, report, metadata)
                                 } catch (error: Exception) {
                                     snackbar.showSnackbar("導入前解析に失敗しました：" + (error.message ?: "不明なエラー"))
                                 }
@@ -608,7 +608,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
             }
         }
 
-        pendingFusionPackage?.let { (targetFile, preflight) ->
+        pendingFusionPackage?.let { (targetFile, preflight, analyzedMetadata) ->
             val diagnosticText = buildString {
                 append("対象ファイル：")
                 append(targetFile.displayName)
@@ -672,7 +672,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                             pendingFusionPackage = null
                             scope.launch {
                                 try {
-                                    val result = FusionCoreIntegration(context).installManagedPackage(targetFile)
+                                    val result = FusionCoreIntegration(context).installManagedPackage(targetFile, analyzedMetadata)
                                     snackbar.showSnackbar(result)
                                     refreshFusionCorePlugins()
                                 } catch (error: Exception) {
