@@ -195,7 +195,7 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
         return value == "mscorlib" ||
             value == "netstandard" ||
             value == "system" ||
-            value == "systemprivat ecorelib".replace(" ", "") ||
+            value == "systemprivatecorelib" ||
             value.startsWith("system") ||
             value == "microsoftcsharp" ||
             value == "microsoftvisualbasic"
