@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 36
+# Among Us MOD Manager (Android) — Phase 37
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -445,3 +445,13 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 - Adds synthetic managed-PE tests for decoding GUID/name/version, invalid values, undecodable metadata, internal plugin classes and constructor requirements.
 - Existing generic ZIP and standalone DLL import/deployment flows remain unchanged. No Room schema or ownership-registry schema change.
 - Debug build uses `jp.androidmodmanager.phase36` and `0.36.0-phase36`; earlier phase apps remain side by side.
+
+
+### Phase 37 — native library routing is directly observable
+
+- Replaces only the pinned FusionCore `NativeLibraryManager` source with an equivalent override that preserves its original symlink and ClassLoader native search-path behavior.
+- Records `FUSION_NATIVE_ROUTING_INSTALLING`, `FUSION_NATIVE_ROUTING_READY`, and `FUSION_NATIVE_ROUTING_FAILED` around the actual native path setup. Failure detail is limited to exception class/message and the event journal remains app-private.
+- The launch analyzer now gives a specific Native Library routing failure precedence over the generic Bootstrap error text, so symlink creation, hidden API reflection, or native path setup failures can be distinguished from later CoreCLR/game Application failures.
+- Existing FusionCore native path setup behavior is not replaced with a new algorithm; this phase adds observability only. The final success event means path setup finished, not that every native library loaded or Unity/IL2CPP started.
+- Adds regression coverage for native routing ready/failure/missing-event outcomes. No Room schema or MOD installation record format changes.
+- Debug build uses `jp.androidmodmanager.phase37` and `0.37.0-phase37`; earlier phase builds remain side by side.
