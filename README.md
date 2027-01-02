@@ -277,6 +277,8 @@ A successful Chainloader log is not proof that every MOD feature works in-game. 
 - Compares MemberRef method / field names against the methods / fields declared on the referenced type and reports type-not-found, method-not-found and field-not-found candidates separately from AssemblyRef version findings.
 - Shows API candidates in the existing FusionCore diagnostics card. The diagnostic is read-only and does not load, execute, patch or rewrite any DLL.
 - Adds synthetic managed-PE tests for TypeRef / TypeDef / MethodDef / MemberRef extraction and analyzer tests for missing types, missing methods and present methods.
+- Handles both optimized `#~` and unoptimized `#-` metadata layouts, including TypeDef field/method pointer tables.
+- Tracks whether the API surface was completely inspected; when metadata tables exceed safe bounds, it suppresses absence findings and shows the file as uninspected instead of guessing.
 - No Room schema migration. Existing imported files, profiles, backups, ownership records, FusionCore settings and previous phase app data remain unchanged.
 - Debug builds use the separate `.phase23` application ID.
 
