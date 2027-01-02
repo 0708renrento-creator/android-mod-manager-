@@ -1385,28 +1385,28 @@ private fun FusionCoreRuntimeReportCard(
                         OutlinedButton(
                             onClick = {
                                 val diagnostic = buildString {
-                                    append("FusionCore runtime diagnostic\\n")
-                                    append("Status: ").append(report.status).append("\\n")
-                                    append(report.details).append("\\n")
-                                    report.sourceFileName?.let { append("Log: ").append(it).append("\\n") }
-                                    report.pluginsDiscovered?.let { append("Plugins discovered: ").append(it).append("\\n") }
+                                    append("FusionCore runtime diagnostic\n")
+                                    append("Status: ").append(report.status).append("\n")
+                                    append(report.details).append("\n")
+                                    report.sourceFileName?.let { append("Log: ").append(it).append("\n") }
+                                    report.pluginsDiscovered?.let { append("Plugins discovered: ").append(it).append("\n") }
                                     if (report.pluginLoadAttempts.isNotEmpty()) {
-                                        append("Plugin load attempts:\\n")
-                                        report.pluginLoadAttempts.forEach { append("- ").append(it).append("\\n") }
+                                        append("Plugin load attempts:\n")
+                                        report.pluginLoadAttempts.forEach { append("- ").append(it).append("\n") }
                                     }
                                     if (report.pluginLoadFailures.isNotEmpty()) {
-                                        append("Plugin load failures:\\n")
-                                        report.pluginLoadFailures.forEach { append("- ").append(it).append("\\n") }
+                                        append("Plugin load failures:\n")
+                                        report.pluginLoadFailures.forEach { append("- ").append(it).append("\n") }
                                     }
                                     if (report.errorLines.isNotEmpty()) {
-                                        append("Errors / warnings:\\n")
-                                        report.errorLines.forEach { append(it).append("\\n") }
+                                        append("Errors / warnings:\n")
+                                        report.errorLines.forEach { append(it).append("\n") }
                                     }
                                     if (report.crashExcerpt.isNotBlank()) {
-                                        append("Crash excerpt:\\n").append(report.crashExcerpt).append("\\n")
+                                        append("Crash excerpt:\n").append(report.crashExcerpt).append("\n")
                                     }
                                     if (report.logExcerpt.isNotBlank()) {
-                                        append("BepInEx log excerpt:\\n").append(report.logExcerpt).append("\\n")
+                                        append("BepInEx log excerpt:\n").append(report.logExcerpt).append("\n")
                                     }
                                 }
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
