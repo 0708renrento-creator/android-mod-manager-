@@ -26,8 +26,7 @@ internal data class FusionCoreRuntimeStorageEvidence(
     val appStorageWritable: Boolean,
     val assetBytesToCopy: Long?,
     val externalAvailableBytes: Long,
-    val appAvailableBytes: Long,
-    val appRuntimeAlreadyExtracted: Boolean
+    val appAvailableBytes: Long
 )
 
 internal data class FusionCoreRuntimeStorageReport(
@@ -44,7 +43,6 @@ internal object FusionCoreRuntimeStorageAnalyzer {
     const val MIB: Long = 1024L * 1024L
     const val MIN_EXTERNAL_HEADROOM_BYTES: Long = 128L * MIB
     const val FIRST_LAUNCH_APP_HEADROOM_BYTES: Long = 256L * MIB
-    const val REUSE_RUNTIME_APP_HEADROOM_BYTES: Long = 96L * MIB
 
     fun analyze(evidence: FusionCoreRuntimeStorageEvidence): FusionCoreRuntimeStorageReport {
         if (!evidence.externalMounted) {
@@ -74,11 +72,7 @@ internal object FusionCoreRuntimeStorageAnalyzer {
         }
 
         val requiredExternal = safeAdd(assetBytes, MIN_EXTERNAL_HEADROOM_BYTES)
-        val requiredApp = if (evidence.appRuntimeAlreadyExtracted) {
-            REUSE_RUNTIME_APP_HEADROOM_BYTES
-        } else {
-            FIRST_LAUNCH_APP_HEADROOM_BYTES
-        }
+        val requiredApp = FIRST_LAUNCH_APP_HEADROOM_BYTES
 
         if (evidence.externalAvailableBytes < requiredExternal) {
             return FusionCoreRuntimeStorageReport(
@@ -141,7 +135,6 @@ internal object FusionCoreRuntimeStoragePreflight {
                     assetBytesToCopy = null,
                     externalAvailableBytes = availableBytes(externalRoot),
                     appAvailableBytes = availableBytes(appRuntimeRoot),
-                    appRuntimeAlreadyExtracted = false
                 )
             )
 
@@ -150,11 +143,6 @@ internal object FusionCoreRuntimeStoragePreflight {
             "Assets/.fusion_copied"
         )
         val cacheMatches = markerMatches(assetCache, inventory.fingerprint)
-        val dotnetRoot = File(appRuntimeRoot, "dotnet")
-        val runtimeAlreadyExtracted =
-            File(dotnetRoot, "System.Private.CoreLib.dll").isFile &&
-                File(dotnetRoot, "Microsoft.NETCore.App.runtimeconfig.json").isFile
-
         return FusionCoreRuntimeStorageAnalyzer.analyze(
             FusionCoreRuntimeStorageEvidence(
                 externalMounted = externalMounted,
@@ -162,8 +150,7 @@ internal object FusionCoreRuntimeStoragePreflight {
                 appStorageWritable = probeWritable(appRuntimeRoot),
                 assetBytesToCopy = if (cacheMatches) 0L else inventory.totalBytes,
                 externalAvailableBytes = availableBytes(externalRoot),
-                appAvailableBytes = availableBytes(appRuntimeRoot),
-                appRuntimeAlreadyExtracted = runtimeAlreadyExtracted
+                appAvailableBytes = availableBytes(appRuntimeRoot)
             )
         )
     }
