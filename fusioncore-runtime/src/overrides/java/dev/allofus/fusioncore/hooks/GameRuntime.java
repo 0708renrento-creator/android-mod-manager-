@@ -30,18 +30,22 @@ import dalvik.system.PathClassLoader;
 import dev.allofus.fusioncore.tools.NativeLibraryManager;
 import dev.allofus.fusioncore.R;
 import dev.allofus.fusioncore.tools.CustomContextWrapper;
+import dev.allofus.fusioncore.tools.RuntimeEvidence;
 
 public final class GameRuntime {
     private static android.app.Application gameApplication;
     private static String fusionPackageName;
+    private static Context fusionContext;
     private GameRuntime() {}
 
     public static android.app.Application getGameApplication() { return gameApplication; }
 
     public static void initializeApplication(Context gameContext, Context fusionContext)
             throws ReflectiveOperationException {
+        GameRuntime.fusionContext = fusionContext.getApplicationContext();
         fusionPackageName = fusionContext.getPackageName();
         gameApplication = null;
+        RuntimeEvidence.recordCurrent("GAME_APPLICATION_INITIALIZING", gameContext.getPackageName());
         String className = gameContext.getApplicationInfo().className;
         if (className == null) return;
         android.app.Application application = (android.app.Application) gameContext.getClassLoader()
@@ -51,6 +55,7 @@ public final class GameRuntime {
         attach.invoke(application, new CustomContextWrapper(gameContext, fusionContext, application));
         gameApplication = application;
         application.onCreate();
+        RuntimeEvidence.recordCurrent("GAME_APPLICATION_INITIALIZED", className);
         Log.i("GameRuntime", "Initialized application " + className);
     }
 
@@ -110,6 +115,7 @@ public final class GameRuntime {
         } else {
             instrumentation.set(thread, new GameInstrumentation(original, gameContext));
         }
+        RuntimeEvidence.recordCurrent("GAME_INSTRUMENTATION_INSTALLED", "ActivityThread.mInstrumentation");
         Log.i("GameRuntime", "Installed activity loading");
     }
 
@@ -176,6 +182,7 @@ public final class GameRuntime {
             cancelIdleShutdown();
             pendingIntents.put(activity, target);
             gameActivities.add(activity);
+            RuntimeEvidence.recordCurrent("GAME_ACTIVITY_INSTANTIATED", target.getComponent().getClassName());
             return activity;
         }
 
@@ -230,21 +237,32 @@ public final class GameRuntime {
                     decor.addView(LayoutInflater.from(loadingTheme).inflate(R.layout.loading_view, decor, false));
                 }
             } catch (Exception e) {
+                RuntimeEvidence.recordCurrent("GAME_ACTIVITY_PREPARE_FAILED", activity.getClass().getName() + ": " + e.getClass().getSimpleName());
                 throw new IllegalStateException("Cannot prepare activity", e);
             }
+            RuntimeEvidence.recordCurrent("GAME_ACTIVITY_PREPARED", activity.getClass().getName());
         }
 
         @Override public void callActivityOnCreate(Activity activity, Bundle state) {
             prepare(activity);
             original.callActivityOnCreate(activity, state);
+            if (gameActivities.contains(activity)) {
+                RuntimeEvidence.recordCurrent("GAME_ACTIVITY_CREATED", activity.getClass().getName());
+            }
         }
         @Override public void callActivityOnCreate(Activity activity, Bundle state, PersistableBundle persistentState) {
             prepare(activity);
             original.callActivityOnCreate(activity, state, persistentState);
+            if (gameActivities.contains(activity)) {
+                RuntimeEvidence.recordCurrent("GAME_ACTIVITY_CREATED", activity.getClass().getName());
+            }
         }
         @Override public void callActivityOnResume(Activity activity) {
             if (gameActivities.contains(activity)) InstrumentationHooks.applyTargetOrientation(activity);
             original.callActivityOnResume(activity);
+            if (gameActivities.contains(activity)) {
+                RuntimeEvidence.recordCurrent("GAME_ACTIVITY_RESUMED", activity.getClass().getName());
+            }
         }
         @Override public void callActivityOnNewIntent(Activity activity, Intent intent) {
             Intent target = InstrumentationHooks.resolveOriginalIntent(intent);
@@ -254,6 +272,9 @@ public final class GameRuntime {
             pendingIntents.remove(activity);
             boolean removed = gameActivities.remove(activity);
             original.callActivityOnDestroy(activity);
+            if (removed) {
+                RuntimeEvidence.recordCurrent("GAME_ACTIVITY_DESTROYED", activity.getClass().getName());
+            }
             if (removed && gameActivities.isEmpty()) scheduleIdleShutdown();
         }
         @Override public boolean onException(Object object, Throwable error) {
