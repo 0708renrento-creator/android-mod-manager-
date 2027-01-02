@@ -6,6 +6,12 @@ internal enum class FusionCoreRuntimeEvidenceState {
     BOOTSTRAP_START_NOT_CONFIRMED,
     BOOTSTRAP_PROCESS_NOT_REACHED,
     FALLBACK_STUB_REACHED,
+    GAME_CONTEXT_PREPARATION_FAILED,
+    GAME_ACTIVITY_HOOK_INSTALL_FAILED,
+    FUSION_NATIVE_INITIALIZATION_INCOMPLETE,
+    GAME_APPLICATION_INITIALIZATION_FAILED,
+    GAME_ACTIVITY_INSTANTIATION_FAILED,
+    GAME_ACTIVITY_LIFECYCLE_FAILED,
     GAME_ACTIVITY_NOT_RESUMED,
     GAME_ACTIVITY_RESUMED,
     LOG_TIMESTAMP_UNKNOWN,
@@ -115,13 +121,65 @@ internal object FusionCoreRuntimeLaunchEvidenceAnalyzer {
             )
         }
 
+        val contextFailure = first("GAME_CONTEXT_PREPARATION_FAILED")
+        if (contextFailure != null) {
+            return result(
+                FusionCoreRuntimeEvidenceState.GAME_CONTEXT_PREPARATION_FAILED,
+                "Among UsのPackageContext / GameClassLoader準備で失敗しました（${contextFailure.detail}）。",
+                request.sessionId,
+                sessionEvents.size
+            )
+        }
+        val hookFailure = first("GAME_ACTIVITY_HOOK_INSTALL_FAILED")
+        if (hookFailure != null) {
+            return result(
+                FusionCoreRuntimeEvidenceState.GAME_ACTIVITY_HOOK_INSTALL_FAILED,
+                "AndroidのActivityThreadへFusionCore Instrumentationを登録できませんでした（${hookFailure.detail}）。",
+                request.sessionId,
+                sessionEvents.size
+            )
+        }
+        val appFailure = first("GAME_APPLICATION_INITIALIZATION_FAILED")
+        if (appFailure != null) {
+            return result(
+                FusionCoreRuntimeEvidenceState.GAME_APPLICATION_INITIALIZATION_FAILED,
+                "Among Us側のApplicationを生成または初期化できませんでした（${appFailure.detail}）。",
+                request.sessionId,
+                sessionEvents.size
+            )
+        }
+        val hookInstalled = first("GAME_INSTRUMENTATION_INSTALLED") != null
+        val applicationInitialized = first("GAME_APPLICATION_INITIALIZED") != null ||
+            first("GAME_APPLICATION_CLASS_MISSING") != null
+        if (hookInstalled && !applicationInitialized) {
+            return result(
+                FusionCoreRuntimeEvidenceState.FUSION_NATIVE_INITIALIZATION_INCOMPLETE,
+                "Activityフックの登録後、FusionCoreのNative Library routing / CoreCLR初期化を通過した記録がありません。Bootstrap内のライブラリ準備段階を確認してください。",
+                request.sessionId,
+                sessionEvents.size
+            )
+        }
+
         val prepared = last("GAME_ACTIVITY_PREPARED")
         val created = last("GAME_ACTIVITY_CREATED")
         val resumed = last("GAME_ACTIVITY_RESUMED")
         val prepareFailure = last("GAME_ACTIVITY_PREPARE_FAILED")
+        val instantiateFailure = last("GAME_ACTIVITY_INSTANTIATION_FAILED")
+        val createFailure = last("GAME_ACTIVITY_CREATE_FAILED")
+        val resumeFailure = last("GAME_ACTIVITY_RESUME_FAILED")
+        if (instantiateFailure != null || prepareFailure != null || createFailure != null || resumeFailure != null) {
+            val failed = listOfNotNull(instantiateFailure, prepareFailure, createFailure, resumeFailure)
+                .maxByOrNull { it.timestampMs }!!
+            return result(
+                FusionCoreRuntimeEvidenceState.GAME_ACTIVITY_LIFECYCLE_FAILED,
+                "ゲームActivityの受け渡し / Context準備 / Create / Resumeで失敗しました（${failed.type}: ${failed.detail}）。",
+                request.sessionId,
+                sessionEvents.size,
+                failed.detail.substringBefore(':')
+            )
+        }
         if (resumed == null) {
             val detail = when {
-                prepareFailure != null -> "ゲームActivityのContext/Resources準備で失敗しました（${prepareFailure.detail}）。"
                 created != null -> "ゲームActivityは生成されましたが、Resumeまで到達していません（${created.detail}）。"
                 prepared != null -> "ゲームActivityの準備処理は開始されましたが、Create/Resumeが完了していません（${prepared.detail}）。"
                 else -> "Bootstrapは起動しましたが、ゲーム本体のActivityが生成・再開された記録がありません。"
