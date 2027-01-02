@@ -2,6 +2,7 @@ package jp.androidmodmanager.data
 
 import android.content.Context
 import android.content.ContentResolver
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -75,7 +76,15 @@ class FusionCoreIntegration(private val context: Context) {
                 gameIl2CppAbis = scan.detectedAbis,
                 gameApkScanComplete = scan.isComplete,
                 gameApkScanNote = scanNote,
-                storageRootConfigured = runCatching { resolveStorageRoot() }.isSuccess
+                storageRootConfigured = runCatching { resolveStorageRoot() }.isSuccess,
+                selectorActivityExported = exportedActivity(
+                    FUSION_CORE_PACKAGE,
+                    "dev.allofus.fusioncore.SelectorActivity"
+                ),
+                bootstrapActivityExported = exportedActivity(
+                    FUSION_CORE_PACKAGE,
+                    "dev.allofus.fusioncore.BootstrapActivity"
+                )
             )
         )
     }
@@ -1106,6 +1115,25 @@ class FusionCoreIntegration(private val context: Context) {
             }
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Returns null when the component cannot be inspected, otherwise its manifest exported flag. */
+    private fun exportedActivity(packageName: String, className: String): Boolean? = try {
+        val component = ComponentName(packageName, className)
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getActivityInfo(
+                component,
+                PackageManager.ComponentInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getActivityInfo(component, 0)
+        }
+        info.exported
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    } catch (_: SecurityException) {
+        null
     }
 
     private fun launchPackage(packageName: String): Boolean {
