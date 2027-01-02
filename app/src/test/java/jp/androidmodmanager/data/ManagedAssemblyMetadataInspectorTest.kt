@@ -42,6 +42,9 @@ class ManagedAssemblyMetadataInspectorTest {
         assertEquals("BepInEx.Unity.IL2CPP", greeter.baseTypeAssemblyName)
         assertFalse(greeter.isAbstract)
         assertFalse(greeter.isInterface)
+        assertTrue(greeter.isPublic)
+        assertTrue(greeter.methods.first { it.name == ".ctor" }.isPublic)
+        assertFalse(greeter.methods.first { it.name == ".ctor" }.isStatic)
         assertEquals(listOf("Sample.Api.Greeter"), evidence.bepInPluginAttributedTypeNames)
         assertEquals(setOf(".ctor", "Initialize"), greeter.methodNames.toSet())
         assertEquals(
