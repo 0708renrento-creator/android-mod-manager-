@@ -81,6 +81,17 @@ class FusionCoreRuntimeLogAnalyzerTest {
     }
 
     @Test
+    fun doesNotTreatCompletionMarkerAsCurrentStartupWithoutInitializationMarker() {
+        val log = """
+            [Message : BepInEx] Chainloader startup complete
+            [Info : BepInEx] Logging resumed
+        """.trimIndent()
+        val report = FusionCoreRuntimeLogAnalyzer.analyze(log)
+        assertFalse(report.startupComplete)
+        assertTrue(report.status.contains("Chainloader未完了"))
+    }
+
+    @Test
     fun ignoresEarlierLaunchAttemptsWhenLastChainloaderStartExists() {
         val log = """
             [Info : BepInEx] Chainloader initialized
