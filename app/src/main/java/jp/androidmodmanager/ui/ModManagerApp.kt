@@ -321,7 +321,9 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                 val runtimeHost = FusionCoreRuntimeHost(context)
                 when (runtimeHost.launchAmongUs()) {
                     FusionCoreRuntimeLaunchResult.STARTED ->
-                        snackbar.showSnackbar("Androidが内蔵Bootstrap Activityの起動要求を受理しました。BepInExとChainloaderの完了はログ診断で確認してください。")
+                        snackbar.showSnackbar("起動前チェックが完了し、Androidが内蔵Bootstrap Activityの起動要求を受理しました。BepInExとChainloaderの完了はログ診断で確認してください。")
+                    FusionCoreRuntimeLaunchResult.ALREADY_LAUNCHING ->
+                        snackbar.showSnackbar("起動処理が進行中です。二重起動を防ぐため、追加の起動要求を止めました。")
                     FusionCoreRuntimeLaunchResult.GAME_NOT_INSTALLED ->
                         snackbar.showSnackbar("Android版Among Usがインストールされていません。")
                     FusionCoreRuntimeLaunchResult.DEVICE_ABI_UNSUPPORTED ->
@@ -336,6 +338,18 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                             snackbar.showSnackbar("ストレージ権限の設定画面を開けませんでした。Androidのアプリ設定から許可してください。")
                         }
                     }
+                    FusionCoreRuntimeLaunchResult.STORAGE_NOT_MOUNTED ->
+                        snackbar.showSnackbar("共有ストレージを利用できません。端末のストレージ状態を確認してください。")
+                    FusionCoreRuntimeLaunchResult.STORAGE_NOT_WRITABLE ->
+                        snackbar.showSnackbar("FusionCoreフォルダーへ書き込めません。ストレージ権限と保存先を確認してください。")
+                    FusionCoreRuntimeLaunchResult.APP_STORAGE_NOT_WRITABLE ->
+                        snackbar.showSnackbar("アプリ専用のランタイム保存領域へ書き込めません。空き容量とアプリの保存領域を確認してください。")
+                    FusionCoreRuntimeLaunchResult.STORAGE_ASSET_SIZE_UNKNOWN ->
+                        snackbar.showSnackbar("Among UsのAssets容量を確認できないため、安全のため起動を保留しました。")
+                    FusionCoreRuntimeLaunchResult.EXTERNAL_SPACE_INSUFFICIENT ->
+                        snackbar.showSnackbar("共有ストレージの空き容量が足りません。不要なファイルを整理してから再試行してください。")
+                    FusionCoreRuntimeLaunchResult.APP_SPACE_INSUFFICIENT ->
+                        snackbar.showSnackbar("アプリ専用ストレージの空き容量が足りません。不要なアプリデータを整理してから再試行してください。")
                     FusionCoreRuntimeLaunchResult.LAUNCH_FAILED ->
                         snackbar.showSnackbar("内蔵ランタイムを起動できませんでした。ログと必要な権限を確認してください。")
                 }
