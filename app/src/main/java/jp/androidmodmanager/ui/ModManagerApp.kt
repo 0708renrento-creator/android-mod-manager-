@@ -350,6 +350,8 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                         snackbar.showSnackbar("共有ストレージの空き容量が足りません。不要なファイルを整理してから再試行してください。")
                     FusionCoreRuntimeLaunchResult.APP_SPACE_INSUFFICIENT ->
                         snackbar.showSnackbar("アプリ専用ストレージの空き容量が足りません。不要なアプリデータを整理してから再試行してください。")
+                    FusionCoreRuntimeLaunchResult.STORAGE_PREFLIGHT_FAILED ->
+                        snackbar.showSnackbar("保存先の事前確認中にエラーが発生しました。ファイルや設定を変更せず起動を停止しました。")
                     FusionCoreRuntimeLaunchResult.LAUNCH_FAILED ->
                         snackbar.showSnackbar("内蔵ランタイムを起動できませんでした。ログと必要な権限を確認してください。")
                 }
