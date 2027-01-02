@@ -94,15 +94,24 @@ public class NativeLibraryManager {
 
     private static void linkLibrary(File directory, String name, String source) throws Exception {
         File link = new File(directory, "lib" + name + ".so");
-        if (!link.delete()) {
-            try {
-                Os.lstat(link.getAbsolutePath());
-                throw new IllegalStateException("Cannot replace " + link);
-            } catch (android.system.ErrnoException error) {
-                if (error.errno != android.system.OsConstants.ENOENT) throw error;
+        try {
+            if (!link.delete()) {
+                try {
+                    Os.lstat(link.getAbsolutePath());
+                    throw new IllegalStateException("Cannot replace " + link);
+                } catch (android.system.ErrnoException error) {
+                    if (error.errno != android.system.OsConstants.ENOENT) throw error;
+                }
             }
+            Os.symlink(source + "/lib" + name + ".so", link.getAbsolutePath());
+            RuntimeEvidence.recordCurrent("FUSION_NATIVE_LIBRARY_LINKED", name);
+        } catch (Exception error) {
+            RuntimeEvidence.recordCurrent(
+                    "FUSION_NATIVE_LIBRARY_LINK_FAILED",
+                    name + ":" + error.getClass().getSimpleName()
+            );
+            throw error;
         }
-        Os.symlink(source + "/lib" + name + ".so", link.getAbsolutePath());
     }
 
     private static void prependNativePath(Object pathList, Method addNativePath, String path)
