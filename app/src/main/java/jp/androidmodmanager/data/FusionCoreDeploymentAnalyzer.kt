@@ -150,12 +150,21 @@ object FusionCoreDeploymentAnalyzer {
         val dependencyNames = readDependencies(metadata.dependenciesJson)
         if (dependencyNames == null) {
             unknown("依存情報を解析できません", "必須依存MODの宣言が読み取れません。作者の説明で必要なMODを確認してください。", metadata.manifestPath)
-        } else if (dependencyNames.first.isNotEmpty()) {
-            unknown(
-                "必須依存MODの確認が必要",
-                "この事前診断ではFusionCore側に導入済みの依存MODを識別できません。必須依存を別途導入済みか確認してください。",
-                dependencyNames.first.joinToString("、")
-            )
+        } else {
+            val installedIdentities = installedMods
+                .flatMap { listOfNotNull(it.modId, it.modName) }
+                .map { it.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit) }
+                .toSet()
+            val unresolvedRequired = dependencyNames.first.filter { dependency ->
+                dependency.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit) !in installedIdentities
+            }
+            if (unresolvedRequired.isNotEmpty()) {
+                unknown(
+                    "必須依存MODの確認が必要",
+                    "管理記録に一致する必須依存MODがありません。手動導入済みか、正しいバージョンがあるか確認してください。",
+                    unresolvedRequired.joinToString("、")
+                )
+            }
         }
         if (dependencyNames != null && dependencyNames.second.isNotEmpty()) {
             warning(

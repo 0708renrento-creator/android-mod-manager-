@@ -126,4 +126,48 @@ class FusionCoreDeploymentAnalyzerTest {
         val report = FusionCoreDeploymentAnalyzer.assess(file("one"), metadata("two"), "2026.1")
         assertTrue(report.blocksInstallation)
     }
+
+    @Test
+    fun differentManagedModCanCoexistAndIsCounted() {
+        val installed = FusionCoreModSnapshot(
+            modId = "another.mod",
+            modName = "Another Mod",
+            version = "1.0.0",
+            gameVersion = "2026.1",
+            loader = "BepInEx"
+        )
+        val report = FusionCoreDeploymentAnalyzer.assess(
+            files("package"),
+            metadata("package"),
+            setOf("package"),
+            "2026.1",
+            installedMods = listOf(installed)
+        )
+        assertFalse(report.blocksInstallation)
+        assertEquals(1, report.inspectedManagedModCount)
+    }
+
+    @Test
+    fun knownInstalledRequiredDependencyIsNotReportedAsMissing() {
+        val packageMetadata = metadata("package").copy(
+            dependenciesJson = """[{"name":"CoreLib","version":">=1.0.0"}]"""
+        )
+        val dependency = FusionCoreModSnapshot(
+            modId = "corelib",
+            modName = "CoreLib",
+            version = "1.2.0",
+            gameVersion = "2026.1",
+            loader = "BepInEx"
+        )
+        val report = FusionCoreDeploymentAnalyzer.assess(
+            files("package"),
+            packageMetadata,
+            setOf("package"),
+            "2026.1",
+            installedMods = listOf(dependency)
+        )
+        assertFalse(report.issues.any { it.title == "必須依存MODの確認が必要" })
+        assertFalse(report.blocksInstallation)
+    }
+
 }
