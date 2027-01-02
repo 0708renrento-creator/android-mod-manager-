@@ -458,16 +458,23 @@ class FusionCoreIntegration(private val context: Context) {
         metadata: ModMetadata,
         installedGameVersion: String?
     ): FusionCoreDeploymentPreflight = withContext(Dispatchers.IO) {
-        require(file.fileType.equals("ZIP", ignoreCase = true)) {
-            "FusionCoreのパッケージ導入にはZIPファイルが必要です"
+        val isAumod = file.fileType.equals("AUMOD", ignoreCase = true)
+        require(file.fileType.equals("ZIP", ignoreCase = true) || isAumod) {
+            "FusionCoreのパッケージ導入にはZIPまたはAUMODが必要です"
         }
         val source = File(file.storedPath)
         require(source.isFile && source.length() == file.sizeBytes) {
-            "元のMOD ZIPが見つからないか、サイズが一致しません"
+            "元のMODパッケージが見つからないか、サイズが一致しません"
         }
         val expectedHash = file.sha256.lowercase()
         require(expectedHash.matches(Regex("[a-f0-9]{64}")) && hashFile(source) == expectedHash) {
-            "取り込み後にZIPが変更された可能性があります。もう一度取り込んでください"
+            "取り込み後にMODパッケージが変更された可能性があります。もう一度取り込んでください"
+        }
+        if (isAumod) {
+            val inspection = AumodPackageInspector.inspect(source)
+            require(inspection.archiveSha256 == expectedHash) {
+                "AUMODのSHA-256が取り込み時の記録と一致しません"
+            }
         }
         deploymentPreflight(file, metadata, installedGameVersion, expectedHash)
     }
@@ -478,23 +485,31 @@ class FusionCoreIntegration(private val context: Context) {
      * BepInEx/plugins subfolder, which BepInEx scans recursively.
      */
     suspend fun installManagedPackage(file: ImportedFile): String = withContext(Dispatchers.IO) {
-        require(file.fileType.equals("ZIP", ignoreCase = true)) {
-            "FusionCoreへのパッケージ導入はZIPファイルに対応しています"
+        val isAumod = file.fileType.equals("AUMOD", ignoreCase = true)
+        require(file.fileType.equals("ZIP", ignoreCase = true) || isAumod) {
+            "FusionCoreへのパッケージ導入はZIPまたはAUMODに対応しています"
         }
         require(file.sizeBytes in 1L..MAX_PACKAGE_ARCHIVE_BYTES) {
-            "MOD ZIPのサイズが上限（512MB）を超えています"
+            "MODパッケージのサイズが上限（512MB）を超えています"
         }
         val source = File(file.storedPath)
         require(source.isFile && source.length() == file.sizeBytes) {
-            "元のMOD ZIPが見つからないか、サイズが一致しません"
+            "元のMODパッケージが見つからないか、サイズが一致しません"
         }
         val expectedArchiveHash = file.sha256.lowercase()
         require(expectedArchiveHash.matches(Regex("[a-f0-9]{64}"))) {
-            "元ZIPのSHA-256情報が正しくありません"
+            "元パッケージのSHA-256情報が正しくありません"
         }
         require(hashFile(source) == expectedArchiveHash) {
-            "取り込み後にZIPが変更された可能性があります。もう一度取り込んでください"
+            "取り込み後にMODパッケージが変更された可能性があります。もう一度取り込んでください"
         }
+        val aumodInspection = if (isAumod) {
+            AumodPackageInspector.inspect(source).also { inspection ->
+                require(inspection.archiveSha256 == expectedArchiveHash) {
+                    "AUMODのSHA-256が取り込み時の記録と一致しません"
+                }
+            }
+        } else null
 
         val currentGame = GameIntegration(context).checkInstalled()
         val packageMetadata = ModAnalyzer(context).analyze(file)
@@ -515,7 +530,30 @@ class FusionCoreIntegration(private val context: Context) {
         val prepared = FusionCorePackageArchive.prepare(source, workspace)
         try {
             require(hashFile(source) == expectedArchiveHash) {
-                "ZIPの読み取り中に元ファイルが変更されました。もう一度取り込んでください"
+                "パッケージの読み取り中に元ファイルが変更されました。もう一度取り込んでください"
+            }
+            if (aumodInspection != null) {
+                val expectedPaths = aumodInspection.manifest.files
+                    .map { it.path.lowercase(Locale.ROOT) }
+                    .toSet()
+                val stagedPayloadPaths = prepared.files
+                    .map { it.relativePath.lowercase(Locale.ROOT) }
+                    .filterNot { it == AumodPackageInspector.MANIFEST_NAME.lowercase(Locale.ROOT) }
+                    .toSet()
+                require(stagedPayloadPaths == expectedPaths) {
+                    "AUMODのマニフェストと展開したpayloadのファイル一覧が一致しません"
+                }
+                val expectedManagedPaths = aumodInspection.manifest.files
+                    .filter { it.role == "entrypoint" || it.role == "managed-library" }
+                    .map { it.path.lowercase(Locale.ROOT) }
+                    .toSet()
+                val stagedManagedPaths = prepared.files
+                    .filter { it.isManagedAssembly }
+                    .map { it.relativePath.lowercase(Locale.ROOT) }
+                    .toSet()
+                require(stagedManagedPaths == expectedManagedPaths) {
+                    "AUMODのmanaged-library宣言と実際のDLL一覧が一致しません"
+                }
             }
             val root = resolveStorageRoot()
             val gameFolder = ensureDirectory(root, AMONG_US_PACKAGE)
