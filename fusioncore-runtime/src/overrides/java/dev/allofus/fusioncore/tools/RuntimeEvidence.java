@@ -58,6 +58,25 @@ public final class RuntimeEvidence {
         recordCurrent("BOOTSTRAP_ACTIVITY_CREATED", "BootstrapActivity");
     }
 
+    /**
+     * Checks an event only in the current launch session. This is used to decide
+     * whether an abandoned Bootstrap process should be reset before the next attempt.
+     */
+    public static boolean currentSessionHasEvent(String expectedEvent) {
+        if (expectedEvent == null || !expectedEvent.matches("[A-Z_]{2,64}")) return false;
+        String session = activeSessionId;
+        Context context = appContext;
+        if (session == null || context == null) return false;
+        String journal = read(context);
+        for (String line : journal.split("\\n")) {
+            String[] parts = line.split("\\t", 5);
+            if (parts.length == 5 && session.equals(parts[2]) && expectedEvent.equals(parts[3])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static void recordCurrent(String event, String detail) {
         String session = activeSessionId;
         Context context = appContext;
