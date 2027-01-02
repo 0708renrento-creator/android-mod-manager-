@@ -67,6 +67,12 @@ data class BepInPluginAttributeEvidence(
     val argumentsDecoded: Boolean
 )
 
+data class BepInProcessAttributeEvidence(
+    val typeFullName: String,
+    val processName: String?,
+    val argumentsDecoded: Boolean
+)
+
 data class ManagedAssemblyMetadataEvidence(
     val targetFrameworkMonikers: List<String>,
     val referencedAssemblyNames: List<String>,
@@ -81,7 +87,8 @@ data class ManagedAssemblyMetadataEvidence(
     val apiSurfaceComplete: Boolean = false,
     val pinvokeMethodCount: Int? = null,
     val bepInPluginAttributedTypeNames: List<String> = emptyList(),
-    val bepInPluginAttributes: List<BepInPluginAttributeEvidence> = emptyList()
+    val bepInPluginAttributes: List<BepInPluginAttributeEvidence> = emptyList(),
+    val bepInProcessAttributes: List<BepInProcessAttributeEvidence> = emptyList()
 )
 
 /**
@@ -302,6 +309,17 @@ object ManagedAssemblyMetadataInspector {
         val bepInPluginAttributedTypeNames = bepInPluginAttributes
             .map { it.typeFullName }
             .distinct()
+        val bepInProcessTypeReferenceRows = rawTypeReferences.mapIndexedNotNull { index, type ->
+            if (type.fullName == "BepInEx.BepInProcess" &&
+                type.assemblyName.equals("BepInEx.Core", ignoreCase = true)
+            ) index + 1 else null
+        }.toSet()
+        val bepInProcessConstructorRows = findAttributeConstructorRows(
+            bytes, strings, tableLayout, bepInProcessTypeReferenceRows
+        )
+        val bepInProcessAttributes = readBepInProcessAttributes(
+            bytes, blobs, tableLayout, bepInProcessConstructorRows, rawTypeDefinitions
+        )
         val memberReferences = readMemberReferences(
             bytes, strings, blobs, tableLayout, rawTypeReferences, rawTypeDefinitions, assemblyInfo.first
         )
@@ -347,7 +365,8 @@ object ManagedAssemblyMetadataInspector {
             apiSurfaceComplete = apiSurfaceComplete,
             pinvokeMethodCount = pinvokeMethodCount,
             bepInPluginAttributedTypeNames = bepInPluginAttributedTypeNames,
-            bepInPluginAttributes = bepInPluginAttributes
+            bepInPluginAttributes = bepInPluginAttributes,
+            bepInProcessAttributes = bepInProcessAttributes
         )
     }
 
@@ -636,6 +655,83 @@ object ManagedAssemblyMetadataInspector {
                 )
             }
         }
+    }
+
+    private fun readBepInProcessAttributes(
+        bytes: ByteArray,
+        blobs: StreamInfo,
+        layout: TableLayout,
+        constructorMemberReferenceRows: Set<Int>,
+        typeDefinitions: List<AssemblyTypeDefinitionEvidence>
+    ): List<BepInProcessAttributeEvidence> {
+        if (constructorMemberReferenceRows.isEmpty()) return emptyList()
+        val table = 12 // CustomAttribute
+        val start = layout.rowStarts[table]
+        val count = layout.rowCounts[table]
+        if (start < 0 || count == 0) return emptyList()
+        val parentWidth = codedIndexSize("HasCustomAttribute", layout.rowCounts) ?: return emptyList()
+        val constructorWidth = codedIndexSize("CustomAttributeType", layout.rowCounts) ?: return emptyList()
+        val blobWidth = heapIndexSize(layout.heapSizes, 2)
+        val rowSize = layout.rowSizes[table]
+        return buildList {
+            repeat(minOf(count, MAX_CUSTOM_ATTRIBUTE_ROWS)) { index ->
+                val row = start + index * rowSize
+                val parent = readIndex(bytes, row, parentWidth) ?: return@repeat
+                val constructor = readIndex(bytes, row + parentWidth, constructorWidth) ?: return@repeat
+                val parentIsTypeDefinition = (parent and 0x1f) == 3
+                val parentRow = parent ushr 5
+                val constructorIsMemberReference = (constructor and 0x7) == 3
+                val constructorRow = constructor ushr 3
+                if (!parentIsTypeDefinition || parentRow <= 0 ||
+                    !constructorIsMemberReference || constructorRow !in constructorMemberReferenceRows
+                ) return@repeat
+
+                val typeName = typeDefinitions.getOrNull(parentRow - 1)?.fullName
+                    ?.takeIf(String::isNotBlank) ?: return@repeat
+                val valueIndex = readIndex(
+                    bytes,
+                    row + parentWidth + constructorWidth,
+                    blobWidth
+                ) ?: return@repeat
+                val args = readHeapBlob(bytes, blobs, valueIndex)
+                    ?.let(::decodeBepInProcessAttributeArguments)
+                add(
+                    BepInProcessAttributeEvidence(
+                        typeFullName = typeName,
+                        processName = args?.first,
+                        argumentsDecoded = args != null
+                    )
+                )
+            }
+        }
+    }
+
+    /**
+     * BepInProcess has one serialized string constructor argument and a named-argument count.
+     * Truncated blobs and unsupported named values stay Unknown.
+     */
+    private fun decodeBepInProcessAttributeArguments(blob: ByteArray): Pair<String?, Boolean>? {
+        if (blob.size < 2 || u16(blob, 0) != 1) return null
+        var cursor = 2
+        if (cursor >= blob.size) return null
+        val processName: String? = if ((blob[cursor].toInt() and 0xff) == 0xff) {
+            cursor++
+            null
+        } else {
+            val decoded = readCompressedUInt(blob, cursor) ?: return null
+            val length = decoded.first
+            cursor = decoded.second
+            if (length !in 0..MAX_PLUGIN_ATTRIBUTE_STRING_BYTES ||
+                cursor.toLong() + length > blob.size.toLong()
+            ) return null
+            String(blob, cursor, length, StandardCharsets.UTF_8).also {
+                cursor += length
+            }
+        }
+        val namedArguments = u16(blob, cursor) ?: return null
+        cursor += 2
+        if (namedArguments != 0 || cursor != blob.size) return null
+        return processName to true
     }
 
     /**
