@@ -274,10 +274,13 @@ object ManagedAssemblyMetadataInspector {
             tableLayout.rowCounts[10] <= MAX_MEMBER_REFERENCES &&
             tableLayout.rowCounts[35] <= MAX_ASSEMBLY_REFERENCES &&
             rawTypeReferences.size == tableLayout.rowCounts[1] &&
+            rawTypeReferences.all { it.fullName.isNotBlank() } &&
             rawTypeDefinitions.size == tableLayout.rowCounts[2] &&
+            typeDefinitions.size == rawTypeDefinitions.size &&
             memberReferences.size == tableLayout.rowCounts[10] &&
             rawTypeDefinitions.sumOf { it.methods.size } == tableLayout.rowCounts[6] &&
-            rawTypeDefinitions.sumOf { it.fields.size } == tableLayout.rowCounts[4]
+            rawTypeDefinitions.sumOf { it.fields.size } == tableLayout.rowCounts[4] &&
+            tableLayout.rowCounts[39] == 0 && tableLayout.rowCounts[41] == 0
 
         return ManagedAssemblyMetadataEvidence(
             targetFrameworkMonikers = targetFrameworks.distinct().take(MAX_FRAMEWORKS),
