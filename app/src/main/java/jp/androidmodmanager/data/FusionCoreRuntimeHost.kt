@@ -32,6 +32,7 @@ enum class FusionCoreRuntimeLaunchResult {
     STORAGE_ASSET_SIZE_UNKNOWN,
     EXTERNAL_SPACE_INSUFFICIENT,
     APP_SPACE_INSUFFICIENT,
+    STORAGE_PREFLIGHT_FAILED,
     LAUNCH_FAILED
 }
 
@@ -94,7 +95,7 @@ class FusionCoreRuntimeHost(context: Context) {
                         error.javaClass.simpleName
                     )
                     return@withContext recordFailure(
-                        FusionCoreRuntimeLaunchResult.STORAGE_ASSET_SIZE_UNKNOWN,
+                        FusionCoreRuntimeLaunchResult.STORAGE_PREFLIGHT_FAILED,
                         error.javaClass.simpleName
                     )
                 }
