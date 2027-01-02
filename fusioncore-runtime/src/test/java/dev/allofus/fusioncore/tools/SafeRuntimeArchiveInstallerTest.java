@@ -29,8 +29,8 @@ public class SafeRuntimeArchiveInstallerTest {
         File plugin = new File(output, "plugins/UserMod.dll");
         config.getParentFile().mkdirs();
         plugin.getParentFile().mkdirs();
-        Files.writeString(config.toPath(), "user-config", StandardCharsets.UTF_8);
-        Files.writeString(plugin.toPath(), "user-plugin", StandardCharsets.UTF_8);
+        Files.write(config.toPath().toPath(), "user-config".getBytes(StandardCharsets.UTF_8));
+        Files.write(plugin.toPath().toPath(), "user-plugin".getBytes(StandardCharsets.UTF_8));
 
         byte[] archive = zip(
                 "core/Loader.dll", "loader-core",
@@ -76,7 +76,7 @@ public class SafeRuntimeArchiveInstallerTest {
         File output = new File(temporary.getRoot(), "BepInEx");
         File existing = new File(output, "plugins/keep.dll");
         existing.getParentFile().mkdirs();
-        Files.writeString(existing.toPath(), "keep-me", StandardCharsets.UTF_8);
+        Files.write(existing.toPath().toPath(), "keep-me".getBytes(StandardCharsets.UTF_8));
         byte[] archive = zip("../escape.dll", "blocked");
 
         try {
@@ -135,7 +135,7 @@ public class SafeRuntimeArchiveInstallerTest {
         File outside = new File(temporary.getRoot(), "outside");
         assertTrue(outside.mkdirs());
         File protectedFile = new File(outside, "keep.txt");
-        Files.writeString(protectedFile.toPath(), "protected", StandardCharsets.UTF_8);
+        Files.write(protectedFile.toPath().toPath(), "protected".getBytes(StandardCharsets.UTF_8));
         String marker = ".fusioncore-dotnet-arm64.zip.manifest";
         String stageName = "." + output.getName() + "." + marker.replace('.', '_') + ".stage";
         File stage = new File(temporary.getRoot(), stageName);
@@ -172,6 +172,6 @@ public class SafeRuntimeArchiveInstallerTest {
     }
 
     private String read(File file) throws Exception {
-        return Files.readString(file.toPath(), StandardCharsets.UTF_8);
+        return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
     }
 }

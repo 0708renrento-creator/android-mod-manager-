@@ -91,7 +91,7 @@ public class SafeUnityAssetCacheTest {
         File outside = new File(temporary.getRoot(), "outside");
         assertTrue(outside.mkdirs());
         File protectedFile = new File(outside, "keep.txt");
-        Files.writeString(protectedFile.toPath(), "protected", StandardCharsets.UTF_8);
+        Files.write(protectedFile.toPath().toPath(), "protected".getBytes(StandardCharsets.UTF_8));
         File stage = new File(output.getParentFile(), "." + output.getName() + ".fusioncore-assets-stage");
         stage.getParentFile().mkdirs();
         try {
@@ -118,6 +118,6 @@ public class SafeUnityAssetCacheTest {
     }
 
     private String read(File file) throws Exception {
-        return Files.readString(file.toPath(), StandardCharsets.UTF_8);
+        return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
     }
 }
