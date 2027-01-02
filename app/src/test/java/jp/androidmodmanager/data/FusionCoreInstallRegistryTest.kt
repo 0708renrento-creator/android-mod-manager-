@@ -62,6 +62,13 @@ class FusionCoreInstallRegistryTest {
     }
 
     @Test
+    fun validEmptyRegistryIsDistinguishedFromCorruptData() {
+        assertEquals(emptyList<FusionCoreManagedInstall>(), FusionCoreInstallRegistry.decodeOrNull(null))
+        assertEquals(emptyList<FusionCoreManagedInstall>(), FusionCoreInstallRegistry.decodeOrNull(FusionCoreInstallRegistry.encode(emptyList())))
+        assertEquals(null, FusionCoreInstallRegistry.decodeOrNull("{not-json"))
+    }
+
+    @Test
     fun refusesConflictingHashesForSamePath() {
         val first = FusionCoreManagedFile("OwnedMod/Plugin.dll", "d".repeat(64), 10L)
         val initial = FusionCoreInstallRegistry.merge(

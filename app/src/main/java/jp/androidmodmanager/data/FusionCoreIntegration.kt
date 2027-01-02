@@ -376,6 +376,7 @@ class FusionCoreIntegration(private val context: Context) {
      * first deletion, so a user-modified file prevents the entire uninstall operation.
      */
     suspend fun uninstallManagedPlugin(rootPath: String): String = withContext(Dispatchers.IO) {
+        synchronized(MANAGED_REGISTRY_LOCK) {
         require(FusionCoreInstallRegistry.isSafeRootPath(rootPath)) {
             "削除対象のMODパスが不正です"
         }
@@ -428,6 +429,7 @@ class FusionCoreIntegration(private val context: Context) {
             "空の導入フォルダーも整理しました"
         }
         "管理対象MODを削除しました：${removedFiles}件 / $leftoverMessage"
+        }
     }
 
     private data class PluginTreeSummary(
@@ -499,14 +501,19 @@ class FusionCoreIntegration(private val context: Context) {
         displayName: String,
         files: List<FusionCoreManagedFile>
     ) {
-        val merged = FusionCoreInstallRegistry.merge(
-            existing = readManagedInstallRecords(),
-            rootPath = rootPath,
-            displayName = displayName,
-            newFiles = files,
-            installedAt = System.currentTimeMillis()
-        )
-        saveManagedInstallRecords(merged)
+        synchronized(MANAGED_REGISTRY_LOCK) {
+            val raw = preferences.getString(KEY_MANAGED_INSTALLS, null)
+            val existing = FusionCoreInstallRegistry.decodeOrNull(raw)
+                ?: error("MOD管理記録が破損または未対応の形式です。既存記録を保護するため新しい記録の保存を中止しました。")
+            val merged = FusionCoreInstallRegistry.merge(
+                existing = existing,
+                rootPath = rootPath,
+                displayName = displayName,
+                newFiles = files,
+                installedAt = System.currentTimeMillis()
+            )
+            saveManagedInstallRecords(merged)
+        }
     }
 
     private fun cleanupEmptyParents(pluginRoot: DocumentFile, relativePath: String) {
@@ -686,6 +693,7 @@ class FusionCoreIntegration(private val context: Context) {
         private const val PREFERENCES_NAME = "fusion_core_integration"
         private const val KEY_STORAGE_TREE_URI = "storage_tree_uri"
         private const val KEY_MANAGED_INSTALLS = "managed_installs_v1"
+        private val MANAGED_REGISTRY_LOCK = Any()
         private const val MAX_PLUGIN_BYTES = 128L * 1024L * 1024L
         private const val MAX_PACKAGE_ARCHIVE_BYTES = 512L * 1024L * 1024L
     }

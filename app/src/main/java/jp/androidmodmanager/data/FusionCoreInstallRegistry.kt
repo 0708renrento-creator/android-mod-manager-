@@ -124,7 +124,14 @@ internal object FusionCoreInstallRegistry {
      * Invalid or obsolete data fails closed: callers see no removable items rather than trusting
      * malformed ownership information.
      */
-    fun decode(raw: String?): List<FusionCoreManagedInstall> {
+    fun decode(raw: String?): List<FusionCoreManagedInstall> =
+        decodeOrNull(raw) ?: emptyList()
+
+    /**
+     * Returns null for corrupt or unsupported data, but an empty list for a valid empty index.
+     * Callers that are about to update the registry must distinguish these cases.
+     */
+    fun decodeOrNull(raw: String?): List<FusionCoreManagedInstall>? {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
             val root = JSONObject(raw)
@@ -162,6 +169,5 @@ internal object FusionCoreInstallRegistry {
                 )
             }
             decoded
-        }.getOrDefault(emptyList())
-    }
-}
+        }.getOrNull()
+    }}
