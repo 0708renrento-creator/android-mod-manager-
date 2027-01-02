@@ -467,13 +467,20 @@ class FusionCoreIntegration(private val context: Context) {
             "元のMODパッケージが見つからないか、サイズが一致しません"
         }
         val expectedHash = file.sha256.lowercase()
-        require(expectedHash.matches(Regex("[a-f0-9]{64}")) && hashFile(source) == expectedHash) {
-            "取り込み後にMODパッケージが変更された可能性があります。もう一度取り込んでください"
+        require(expectedHash.matches(Regex("[a-f0-9]{64}"))) {
+            "MODパッケージのSHA-256情報が正しくありません"
         }
         if (isAumod) {
-            val inspection = AumodPackageInspector.inspect(source)
-            require(inspection.archiveSha256 == expectedHash) {
-                "AUMODのSHA-256が取り込み時の記録と一致しません"
+            val hasMatchingVerifiedArchive = metadata.detectedFormat == "AUMOD Android MOD package" &&
+                metadata.detectedComponents.lineSequence().any {
+                    it.trim().equals("AUMOD archive SHA-256: $expectedHash", ignoreCase = true)
+                }
+            require(hasMatchingVerifiedArchive) {
+                "解析記録に一致するAUMOD検証結果がありません。もう一度AUMODを解析してください"
+            }
+        } else {
+            require(hashFile(source) == expectedHash) {
+                "取り込み後にMODパッケージが変更された可能性があります。もう一度取り込んでください"
             }
         }
         deploymentPreflight(file, metadata, installedGameVersion, expectedHash)
@@ -503,16 +510,18 @@ class FusionCoreIntegration(private val context: Context) {
         require(expectedArchiveHash.matches(Regex("[a-f0-9]{64}"))) {
             "元パッケージのSHA-256情報が正しくありません"
         }
-        require(hashFile(source) == expectedArchiveHash) {
-            "取り込み後にMODパッケージが変更された可能性があります。もう一度取り込んでください"
-        }
         val aumodInspection = if (isAumod) {
             AumodPackageInspector.inspect(source).also { inspection ->
                 require(inspection.archiveSha256 == expectedArchiveHash) {
                     "AUMODのSHA-256が取り込み時の記録と一致しません"
                 }
             }
-        } else null
+        } else {
+            require(hashFile(source) == expectedArchiveHash) {
+                "取り込み後にMODパッケージが変更された可能性があります。もう一度取り込んでください"
+            }
+            null
+        }
 
         val currentGame = GameIntegration(context).checkInstalled()
         val packageMetadata = analyzedMetadata ?: ModAnalyzer(context).analyze(file)
