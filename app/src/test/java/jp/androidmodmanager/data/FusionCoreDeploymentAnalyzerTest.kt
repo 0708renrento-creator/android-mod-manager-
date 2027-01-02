@@ -137,9 +137,8 @@ class FusionCoreDeploymentAnalyzerTest {
             loader = "BepInEx"
         )
         val report = FusionCoreDeploymentAnalyzer.assess(
-            files("package"),
+            file("package"),
             metadata("package"),
-            setOf("package"),
             "2026.1",
             installedMods = listOf(installed)
         )
@@ -160,9 +159,8 @@ class FusionCoreDeploymentAnalyzerTest {
             loader = "BepInEx"
         )
         val report = FusionCoreDeploymentAnalyzer.assess(
-            files("package"),
+            file("package"),
             packageMetadata,
-            setOf("package"),
             "2026.1",
             installedMods = listOf(dependency)
         )
