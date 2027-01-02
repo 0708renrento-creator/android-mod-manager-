@@ -13,6 +13,7 @@ internal enum class AumodEntrypointStatus {
     ENTRYPOINT_METADATA_UNKNOWN,
     BEPINPLUGIN_ATTRIBUTE_MISSING,
     NO_CONCRETE_PLUGIN_CLASS,
+    PLUGIN_CONSTRUCTOR_NOT_FOUND,
     NOT_BEPINEX_IL2CPP_PLUGIN,
     BASE_TYPE_CHAIN_UNKNOWN
 }
@@ -173,19 +174,27 @@ internal object AumodBepInExEntrypointAnalyzer {
         }
 
         val candidates = entryMetadata.typeDefinitions.filter {
-            it.fullName in pluginAttributeTypes && !it.isAbstract && !it.isInterface
+            it.fullName in pluginAttributeTypes &&
+                it.isPublic && !it.isAbstract && !it.isInterface
         }
         if (candidates.isEmpty()) {
             return report(
                 AumodEntrypointStatus.NO_CONCRETE_PLUGIN_CLASS,
-                "BepInPlugin属性はありますが、abstract/interfaceではないプラグインクラスがありません。"
+                "BepInPlugin属性はありますが、publicで具体的なプラグインクラスがありません。"
+            )
+        }
+        val instantiableCandidates = candidates.filter(::hasPublicParameterlessConstructor)
+        if (instantiableCandidates.isEmpty()) {
+            return report(
+                AumodEntrypointStatus.PLUGIN_CONSTRUCTOR_NOT_FOUND,
+                "BepInPlugin属性付きクラスに、ChainloaderがActivator.CreateInstanceで生成できるpublic引数なしコンストラクターがありません。"
             )
         }
 
         val allEvidence = evidenceByAssemblyName.values.toList()
         val verified = mutableListOf<String>()
         var unknown = false
-        candidates.forEach { candidate ->
+        instantiableCandidates.forEach { candidate ->
             when (inheritsBasePlugin(entryMetadata, candidate, allEvidence, mutableSetOf(), 0)) {
                 InheritanceResult.YES -> verified += candidate.fullName
                 InheritanceResult.UNKNOWN -> unknown = true
@@ -225,15 +234,25 @@ internal object AumodBepInExEntrypointAnalyzer {
             return report(AumodEntrypointStatus.BEPINPLUGIN_ATTRIBUTE_MISSING, "BepInPlugin属性付きクラスがありません。")
         }
         val candidates = entry.typeDefinitions.filter {
-            it.fullName in attributes && !it.isAbstract && !it.isInterface
+            it.fullName in attributes && it.isPublic && !it.isAbstract && !it.isInterface
         }
         if (candidates.isEmpty()) {
-            return report(AumodEntrypointStatus.NO_CONCRETE_PLUGIN_CLASS, "具体的なBepInPluginクラスがありません。")
+            return report(
+                AumodEntrypointStatus.NO_CONCRETE_PLUGIN_CLASS,
+                "publicで具体的なBepInPluginクラスがありません。"
+            )
+        }
+        val instantiableCandidates = candidates.filter(::hasPublicParameterlessConstructor)
+        if (instantiableCandidates.isEmpty()) {
+            return report(
+                AumodEntrypointStatus.PLUGIN_CONSTRUCTOR_NOT_FOUND,
+                "public引数なしコンストラクターがありません。"
+            )
         }
         val all = listOf(entry) + managedLibraries
         val verified = mutableListOf<String>()
         var unknown = false
-        candidates.forEach { candidate ->
+        instantiableCandidates.forEach { candidate ->
             when (inheritsBasePlugin(entry, candidate, all, mutableSetOf(), 0)) {
                 InheritanceResult.YES -> verified += candidate.fullName
                 InheritanceResult.UNKNOWN -> unknown = true
@@ -256,6 +275,18 @@ internal object AumodBepInExEntrypointAnalyzer {
             )
         }
     }
+
+    /**
+     * IL2CPPChainloader.LoadPlugin uses Activator.CreateInstance(type), which
+     * requires a public parameterless instance constructor.
+     */
+    private fun hasPublicParameterlessConstructor(type: AssemblyTypeDefinitionEvidence): Boolean =
+        type.methods.any { method ->
+            method.name == ".ctor" &&
+                method.isPublic &&
+                !method.isStatic &&
+                method.normalizedSignature?.substringAfter(";parameters=", missingDelimiterValue = "") == "]"
+        }
 
     private fun inheritsBasePlugin(
         currentAssembly: ManagedAssemblyMetadataEvidence,
