@@ -24,6 +24,10 @@ FusionCoreのBootstrapを開始する前に、実際の保存先へ書き込め�
 - `FusionCoreRuntimeStoragePreflightTest`：未マウント、外部/内部書込み不可、容量不明、外部容量不足、初回内部容量不足、境界値、既存ランタイム再利用、整数オーバーフローを検証。
 - `FusionCoreRuntimeProcessIdentityTest`：専用プロセス名を厳密一致で判定し、別プロセス名を誤検出しないことを検証。
 
+## Debug APKの識別
+
+Phase 40は `jp.androidmodmanager.phase40` / versionCode `40` / `0.40.0-phase40` でビルドする。Phase 38アプリをアンインストールせずに並行インストールできる一方、Androidのアプリ専用データはパッケージID間で自動移行されない。旧版のプロファイルや取り込み済みファイルが必要な場合は、旧版アプリでバックアップを作成し、新版で復元・再取り込みする。
+
 ## 変更しないもの
 
 - Roomスキーマ、既存DB、インポート済みファイル、プロファイル、バックアップ形式。
