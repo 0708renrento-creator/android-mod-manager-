@@ -476,7 +476,7 @@ class FusionCoreIntegration(private val context: Context) {
             logLastModifiedMs = selectedLog?.lastModified()?.takeIf { it > 0L },
             chainloaderComplete = report.startupComplete
         )
-        report.copy(details = report.details + "\\n" + "内蔵起動との照合：" + evidence.message)
+        report.copy(details = report.details + "\n" + "内蔵起動との照合：" + evidence.message)
     }
 
     /**
