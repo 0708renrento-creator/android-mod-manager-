@@ -83,7 +83,9 @@ object FusionCoreRuntimeLogAnalyzer {
                 line.contains("wrong version of BepInEx", ignoreCase = true) ||
                 line.contains("newer version exists", ignoreCase = true)
         }.takeLast(MAX_ERROR_LINES).map { it.take(MAX_LINE_CHARS) }
-        val startupComplete = relevantLines.any {
+        // Fail closed: an old completion marker without an initialization marker in
+        // the selected log segment is not enough to prove the current loader startup.
+        val startupComplete = lastChainloaderStart >= 0 && relevantLines.any {
             it.contains("Chainloader startup complete", ignoreCase = true)
         }
 
