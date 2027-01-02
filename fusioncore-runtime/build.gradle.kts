@@ -85,7 +85,7 @@ tasks.named("preBuild").configure {
 dependencies {
     implementation("androidx.activity:activity:1.10.0")
     implementation("androidx.annotation:annotation:1.9.1")
-    implementation("androidx.appcompat:appcompat:1.7.0")
+    api("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.coordinatorlayout:coordinatorlayout:1.2.0")
     implementation("androidx.core:core:1.15.0")
     implementation("com.google.android.material:material:1.12.0")
