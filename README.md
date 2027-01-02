@@ -480,7 +480,7 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 - Before starting Bootstrap, calculate the uncompressed size of game APK `assets/` entries using the same scope as FusionCore's asset-copy routine.
 - Reuse the existing asset cache only when its `.fusion_copied` fingerprint matches the installed base/split APK contents.
 - Perform temporary create/write/sync/delete probes in the shared FusionCore directory and the app-private runtime directory.
-- Require Assets copy size plus 128 MiB shared-storage headroom, and 256 MiB app-private headroom on first runtime extraction (96 MiB when the managed .NET core files already exist).
+- Require Assets copy size plus 128 MiB shared-storage headroom, and always reserve 256 MiB in app-private storage, even when some .NET files already exist, so a partial runtime extraction is never mistaken for a complete one.
 - Block startup with a distinct user-facing reason when storage is unmounted, unwritable, unreadable or below the required reserve. Unknown asset sizes fail closed.
 - Serialize concurrent launch calls, detect the dedicated `:fusion_runtime` process and apply an 8-second post-acceptance cooldown to prevent duplicate Bootstrap launches.
 - Add pure unit tests for storage thresholds, boundary values, overflow and exact runtime-process identity.
