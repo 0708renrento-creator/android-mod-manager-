@@ -12,6 +12,26 @@ data class AssemblyReferenceEvidence(
     val flags: Long
 )
 
+data class AssemblyTypeReferenceEvidence(
+    val fullName: String,
+    val assemblyName: String?
+)
+
+enum class AssemblyMemberKind { METHOD, FIELD }
+
+data class AssemblyMemberReferenceEvidence(
+    val declaringType: String,
+    val assemblyName: String?,
+    val memberName: String,
+    val kind: AssemblyMemberKind
+)
+
+data class AssemblyTypeDefinitionEvidence(
+    val fullName: String,
+    val methodNames: List<String>,
+    val fieldNames: List<String>
+)
+
 data class ManagedAssemblyMetadataEvidence(
     val targetFrameworkMonikers: List<String>,
     val referencedAssemblyNames: List<String>,
@@ -19,7 +39,10 @@ data class ManagedAssemblyMetadataEvidence(
     val assemblyName: String? = null,
     val assemblyVersion: String? = null,
     val metadataParsed: Boolean = false,
-    val diagnostics: List<String> = emptyList()
+    val diagnostics: List<String> = emptyList(),
+    val typeReferences: List<AssemblyTypeReferenceEvidence> = emptyList(),
+    val memberReferences: List<AssemblyMemberReferenceEvidence> = emptyList(),
+    val typeDefinitions: List<AssemblyTypeDefinitionEvidence> = emptyList()
 )
 
 /**
@@ -216,6 +239,15 @@ object ManagedAssemblyMetadataInspector {
 
         val assemblyInfo = readAssemblyIdentity(bytes, strings, blobs, tableLayout)
         val references = readAssemblyReferences(bytes, strings, blobs, tableLayout)
+        val typeReferences = readTypeReferences(
+            bytes, strings, tableLayout, references, assemblyInfo.first
+        )
+        val typeDefinitions = readTypeDefinitions(
+            bytes, strings, blobs, tableLayout
+        )
+        val memberReferences = readMemberReferences(
+            bytes, strings, blobs, tableLayout, typeReferences, typeDefinitions, assemblyInfo.first
+        )
 
         return ManagedAssemblyMetadataEvidence(
             targetFrameworkMonikers = targetFrameworks.distinct().take(MAX_FRAMEWORKS),
@@ -224,9 +256,15 @@ object ManagedAssemblyMetadataInspector {
             assemblyName = assemblyInfo.first,
             assemblyVersion = assemblyInfo.second,
             metadataParsed = true,
-            diagnostics = if (targetFrameworks.isEmpty()) {
-                listOf("TargetFrameworkAttributeは見つかりませんでした。")
-            } else emptyList()
+            diagnostics = buildList {
+                if (targetFrameworks.isEmpty()) add("TargetFrameworkAttributeは見つかりませんでした。")
+                if (tableLayout.rowCounts[1] > typeReferences.size) add("TypeRefテーブルの一部を解析できませんでした。")
+                if (tableLayout.rowCounts[10] > memberReferences.size) add("MemberRefテーブルの一部または未対応形式を省略しました。")
+                if (tableLayout.rowCounts[2] > typeDefinitions.size) add("TypeDefテーブルの一部を解析できませんでした。")
+            },
+            typeReferences = typeReferences.take(MAX_TYPE_REFERENCES),
+            memberReferences = memberReferences.take(MAX_MEMBER_REFERENCES),
+            typeDefinitions = typeDefinitions.take(MAX_TYPE_DEFINITIONS)
         )
     }
 
@@ -434,6 +472,255 @@ object ManagedAssemblyMetadataInspector {
         }.distinct()
     }
 
+    private data class RawTypeReference(
+        val name: String,
+        val namespace: String,
+        val resolutionScope: Int
+    )
+
+    private data class ResolvedTypeReference(
+        val fullName: String,
+        val assemblyName: String?
+    )
+
+    private fun readTypeReferences(
+        bytes: ByteArray,
+        strings: StreamInfo,
+        layout: TableLayout,
+        assemblyReferences: List<AssemblyReferenceEvidence>,
+        ownAssemblyName: String?
+    ): List<AssemblyTypeReferenceEvidence> {
+        val table = 1
+        val start = layout.rowStarts[table]
+        val count = layout.rowCounts[table]
+        if (start < 0 || count == 0) return emptyList()
+        val scopeWidth = codedIndexSize("ResolutionScope", layout.rowCounts) ?: return emptyList()
+        val stringWidth = heapIndexSize(layout.heapSizes, 0)
+        val rowSize = layout.rowSizes[table]
+        val rows = ArrayList<RawTypeReference>(minOf(count, MAX_TYPE_REFERENCES))
+        repeat(minOf(count, MAX_TYPE_REFERENCES)) { index ->
+            val row = start + index * rowSize
+            val scope = readIndex(bytes, row, scopeWidth) ?: return@repeat
+            val nameIndex = readIndex(bytes, row + scopeWidth, stringWidth) ?: return@repeat
+            val namespaceIndex = readIndex(bytes, row + scopeWidth + stringWidth, stringWidth) ?: return@repeat
+            val name = readHeapString(bytes, strings, nameIndex)
+            if (name.isNotBlank()) {
+                rows += RawTypeReference(
+                    name = name.take(MAX_NAME_LENGTH),
+                    namespace = readHeapString(bytes, strings, namespaceIndex).take(MAX_NAME_LENGTH),
+                    resolutionScope = scope
+                )
+            } else {
+                rows += RawTypeReference("", "", scope)
+            }
+        }
+
+        val resolved = arrayOfNulls<ResolvedTypeReference>(rows.size)
+        val resolving = BooleanArray(rows.size)
+        fun resolve(index: Int, depth: Int = 0): ResolvedTypeReference? {
+            if (index !in rows.indices || depth > MAX_NESTED_TYPE_DEPTH) return null
+            resolved[index]?.let { return it }
+            if (resolving[index]) return null
+            val row = rows[index]
+            if (row.name.isBlank()) return null
+            resolving[index] = true
+            val tag = row.resolutionScope and 0x3
+            val scopeRow = row.resolutionScope ushr 2
+            val value = when (tag) {
+                2 -> {
+                    val assemblyName = assemblyReferences.getOrNull(scopeRow - 1)?.name
+                    val fullName = if (row.namespace.isBlank()) row.name else "${row.namespace}.${row.name}"
+                    ResolvedTypeReference(fullName, assemblyName)
+                }
+                3 -> {
+                    val parent = resolve(scopeRow - 1, depth + 1)
+                    parent?.let {
+                        ResolvedTypeReference("${it.fullName}+${row.name}", it.assemblyName)
+                    }
+                }
+                0, 1 -> {
+                    val fullName = if (row.namespace.isBlank()) row.name else "${row.namespace}.${row.name}"
+                    ResolvedTypeReference(fullName, ownAssemblyName)
+                }
+                else -> null
+            }
+            resolving[index] = false
+            resolved[index] = value
+            return value
+        }
+
+        return buildList {
+            rows.indices.forEach { index ->
+                val value = resolve(index) ?: return@forEach
+                if (value.fullName.isNotBlank()) {
+                    add(AssemblyTypeReferenceEvidence(value.fullName, value.assemblyName))
+                }
+            }
+        }.distinctBy { normalizeMetadataName(it.fullName) + "|" + normalizeMetadataName(it.assemblyName.orEmpty()) }
+    }
+
+    private fun readTypeDefinitions(
+        bytes: ByteArray,
+        strings: StreamInfo,
+        blobs: StreamInfo,
+        layout: TableLayout
+    ): List<AssemblyTypeDefinitionEvidence> {
+        val table = 2
+        val start = layout.rowStarts[table]
+        val count = layout.rowCounts[table]
+        if (start < 0 || count == 0) return emptyList()
+
+        val stringWidth = heapIndexSize(layout.heapSizes, 0)
+        val extendsWidth = codedIndexSize("TypeDefOrRef", layout.rowCounts) ?: return emptyList()
+        val fieldTable = if (layout.rowCounts[3] > 0) 3 else 4
+        val methodTable = if (layout.rowCounts[5] > 0) 5 else 6
+        val fieldIndexWidth = tableIndexSize(layout.rowCounts[fieldTable])
+        val methodIndexWidth = tableIndexSize(layout.rowCounts[methodTable])
+        val rowSize = layout.rowSizes[table]
+        val fieldCount = layout.rowCounts[fieldTable]
+        val methodCount = layout.rowCounts[methodTable]
+        val fieldPointerWidth = tableIndexSize(layout.rowCounts[4])
+        val methodPointerWidth = tableIndexSize(layout.rowCounts[6])
+
+        data class RawType(
+            val fullName: String,
+            val firstField: Int,
+            val firstMethod: Int
+        )
+        val rawTypes = mutableListOf<RawType>()
+        repeat(minOf(count, MAX_TYPE_DEFINITIONS)) { index ->
+            val row = start + index * rowSize
+            val nameIndex = readIndex(bytes, row + 4, stringWidth) ?: return@repeat
+            val namespaceIndex = readIndex(bytes, row + 4 + stringWidth, stringWidth) ?: return@repeat
+            val extendsOffset = row + 4 + stringWidth * 2
+            val fieldListOffset = extendsOffset + extendsWidth
+            val firstField = readIndex(bytes, fieldListOffset, fieldIndexWidth) ?: return@repeat
+            val firstMethod = readIndex(bytes, fieldListOffset + fieldIndexWidth, methodIndexWidth) ?: return@repeat
+            val name = readHeapString(bytes, strings, nameIndex)
+            if (name.isBlank()) return@repeat
+            val namespace = readHeapString(bytes, strings, namespaceIndex)
+            rawTypes += RawType(
+                fullName = if (namespace.isBlank()) name else "$namespace.$name",
+                firstField = firstField,
+                firstMethod = firstMethod
+            )
+        }
+
+        fun mapMemberRows(first: Int, endExclusive: Int, pointerTable: Int, pointerWidth: Int, targetCount: Int): IntRange {
+            if (first <= 0 || endExclusive <= first || first > targetCount + 1) return IntRange.EMPTY
+            val last = minOf(endExclusive - 1, targetCount)
+            if (last < first) return IntRange.EMPTY
+            return first..last
+        }
+
+        fun resolvePointer(pointerTable: Int, pointerWidth: Int, index: Int): Int? {
+            if (layout.rowCounts[pointerTable] == 0) return index
+            val pointerStart = layout.rowStarts[pointerTable]
+            if (pointerStart < 0 || index <= 0 || index > layout.rowCounts[pointerTable]) return null
+            return readIndex(bytes, pointerStart + (index - 1) * layout.rowSizes[pointerTable], pointerWidth)
+        }
+
+        fun readFieldName(fieldIndex: Int): String? {
+            val actual = resolvePointer(3, fieldPointerWidth, fieldIndex) ?: return null
+            if (actual <= 0 || actual > layout.rowCounts[4]) return null
+            val fieldStart = layout.rowStarts[4]
+            if (fieldStart < 0) return null
+            val fieldRow = fieldStart + (actual - 1) * layout.rowSizes[4]
+            val nameIndex = readIndex(bytes, fieldRow + 2, stringWidth) ?: return null
+            return readHeapString(bytes, strings, nameIndex).takeIf(String::isNotBlank)?.take(MAX_NAME_LENGTH)
+        }
+
+        fun readMethodName(methodIndex: Int): String? {
+            val actual = resolvePointer(5, methodPointerWidth, methodIndex) ?: return null
+            if (actual <= 0 || actual > layout.rowCounts[6]) return null
+            val methodStart = layout.rowStarts[6]
+            if (methodStart < 0) return null
+            val methodRow = methodStart + (actual - 1) * layout.rowSizes[6]
+            val nameIndex = readIndex(bytes, methodRow + 8, stringWidth) ?: return null
+            return readHeapString(bytes, strings, nameIndex).takeIf(String::isNotBlank)?.take(MAX_NAME_LENGTH)
+        }
+
+        return buildList {
+            rawTypes.forEachIndexed { index, type ->
+                val next = rawTypes.getOrNull(index + 1)
+                val fieldEnd = next?.firstField ?: (fieldCount + 1)
+                val methodEnd = next?.firstMethod ?: (methodCount + 1)
+                val fields = mapMemberRows(type.firstField, fieldEnd, 3, fieldPointerWidth, fieldCount)
+                    .mapNotNull(::readFieldName).distinct().take(MAX_MEMBERS_PER_TYPE)
+                val methods = mapMemberRows(type.firstMethod, methodEnd, 5, methodPointerWidth, methodCount)
+                    .mapNotNull(::readMethodName).distinct().take(MAX_MEMBERS_PER_TYPE)
+                add(
+                    AssemblyTypeDefinitionEvidence(
+                        fullName = type.fullName,
+                        methodNames = methods,
+                        fieldNames = fields
+                    )
+                )
+            }
+        }.distinctBy { normalizeMetadataName(it.fullName) }
+    }
+
+    private fun readMemberReferences(
+        bytes: ByteArray,
+        strings: StreamInfo,
+        blobs: StreamInfo,
+        layout: TableLayout,
+        typeReferences: List<AssemblyTypeReferenceEvidence>,
+        typeDefinitions: List<AssemblyTypeDefinitionEvidence>,
+        ownAssemblyName: String?
+    ): List<AssemblyMemberReferenceEvidence> {
+        val table = 10
+        val start = layout.rowStarts[table]
+        val count = layout.rowCounts[table]
+        if (start < 0 || count == 0) return emptyList()
+        val parentWidth = codedIndexSize("MemberRefParent", layout.rowCounts) ?: return emptyList()
+        val stringWidth = heapIndexSize(layout.heapSizes, 0)
+        val blobWidth = heapIndexSize(layout.heapSizes, 2)
+        val rowSize = layout.rowSizes[table]
+        return buildList {
+            repeat(minOf(count, MAX_MEMBER_REFERENCES)) { index ->
+                val row = start + index * rowSize
+                val parent = readIndex(bytes, row, parentWidth) ?: return@repeat
+                val nameIndex = readIndex(bytes, row + parentWidth, stringWidth) ?: return@repeat
+                val signatureIndex = readIndex(bytes, row + parentWidth + stringWidth, blobWidth) ?: return@repeat
+                val name = readHeapString(bytes, strings, nameIndex).take(MAX_NAME_LENGTH)
+                if (name.isBlank()) return@repeat
+                val signature = readHeapBlob(bytes, blobs, signatureIndex) ?: return@repeat
+                if (signature.isEmpty()) return@repeat
+                val tag = parent and 0x7
+                val parentRow = parent ushr 3
+                val owner = when (tag) {
+                    1 -> typeReferences.getOrNull(parentRow - 1)?.let {
+                        it.fullName to it.assemblyName
+                    }
+                    0 -> typeDefinitions.getOrNull(parentRow - 1)?.let {
+                        it.fullName to ownAssemblyName
+                    }
+                    else -> null
+                } ?: return@repeat
+                add(
+                    AssemblyMemberReferenceEvidence(
+                        declaringType = owner.first,
+                        assemblyName = owner.second,
+                        memberName = name,
+                        kind = if ((signature[0].toInt() and 0xff) == FIELD_SIGNATURE_CALLING_CONVENTION) {
+                            AssemblyMemberKind.FIELD
+                        } else {
+                            AssemblyMemberKind.METHOD
+                        }
+                    )
+                )
+            }
+        }.distinctBy {
+            normalizeMetadataName(it.assemblyName.orEmpty()) + "|" +
+                normalizeMetadataName(it.declaringType) + "|" +
+                it.kind.name + "|" + it.memberName
+        }
+    }
+
+    private fun normalizeMetadataName(value: String): String =
+        value.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
+
     private fun readAssemblyIdentity(
         bytes: ByteArray,
         strings: StreamInfo,
@@ -626,6 +913,12 @@ object ManagedAssemblyMetadataInspector {
     private const val MAX_METADATA_BYTES = 2 * 1024 * 1024
     private const val MAX_TABLE_ROWS = 100_000
     private const val MAX_ASSEMBLY_REFERENCES = 256
+    private const val MAX_TYPE_REFERENCES = 2_000
+    private const val MAX_MEMBER_REFERENCES = 4_000
+    private const val MAX_TYPE_DEFINITIONS = 5_000
+    private const val MAX_MEMBERS_PER_TYPE = 2_000
+    private const val MAX_NESTED_TYPE_DEPTH = 8
+    private const val FIELD_SIGNATURE_CALLING_CONVENTION = 0x06
     private const val MAX_FRAMEWORKS = 6
     private const val MAX_STRING_BYTES = 4096
     private const val MAX_BLOB_BYTES = 4096
