@@ -91,7 +91,7 @@ public class SafeUnityAssetCacheTest {
         File outside = new File(temporary.getRoot(), "outside");
         assertTrue(outside.mkdirs());
         File protectedFile = new File(outside, "keep.txt");
-        Files.write(protectedFile.toPath().toPath(), "protected".getBytes(StandardCharsets.UTF_8));
+        Files.write(protectedFile.toPath(), "protected".getBytes(StandardCharsets.UTF_8));
         File stage = new File(output.getParentFile(), "." + output.getName() + ".fusioncore-assets-stage");
         stage.getParentFile().mkdirs();
         try {
