@@ -298,6 +298,7 @@ object ManagedAssemblyMetadataInspector {
             tableLayout.rowCounts[6] <= MAX_TOTAL_METHOD_DEFINITIONS &&
             tableLayout.rowCounts[4] <= MAX_TOTAL_FIELD_DEFINITIONS &&
             tableLayout.rowCounts[10] <= MAX_MEMBER_REFERENCES &&
+            tableLayout.rowCounts[12] <= MAX_CUSTOM_ATTRIBUTE_ROWS &&
             tableLayout.rowCounts[35] <= MAX_ASSEMBLY_REFERENCES &&
             rawTypeReferences.size == tableLayout.rowCounts[1] &&
             rawTypeReferences.all { it.fullName.isNotBlank() } &&
@@ -320,6 +321,7 @@ object ManagedAssemblyMetadataInspector {
                 if (targetFrameworks.isEmpty()) add("TargetFrameworkAttributeは見つかりませんでした。")
                 if (rawTypeReferences.count { it.fullName.isBlank() } > 0) add("TypeRefテーブルの一部を解析できませんでした。")
                 if (tableLayout.rowCounts[10] > memberReferences.size) add("MemberRefテーブルの一部または未対応形式を省略しました。")
+                if (tableLayout.rowCounts[12] > MAX_CUSTOM_ATTRIBUTE_ROWS) add("CustomAttributeテーブルが安全な上限を超えたため、プラグイン属性の不在判定を省略します。")
                 if (rawTypeDefinitions.count { it.fullName.isBlank() } > 0) add("TypeDefテーブルの一部を解析できませんでした。")
                 if (!apiSurfaceComplete) add("API定義一覧が安全な解析上限を超えたか、不完全なため、不在判定を省略します。")
                 if (pinvokeMethodCount == null) add("P/Invokeメソッドの属性を完全に確認できませんでした。")
