@@ -855,7 +855,7 @@ private fun HomePage(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF7DD6C1))
                         Spacer(Modifier.width(8.dp))
-                        Text("実装済み機能 · Phase 1〜31", fontWeight = FontWeight.Bold)
+                        Text("実装済み機能 · Phase 1〜38", fontWeight = FontWeight.Bold)
                     }
                     FeatureLine("ファイル選択・複数取り込み・書き出し")
                     FeatureLine("SHA-256による重複チェック")
@@ -872,6 +872,9 @@ private fun HomePage(
                     FeatureLine("プロファイル内・導入済みMOD間の競合・重複検出")
                     FeatureLine("複数MODの同時導入・共存チェック")
                     FeatureLine("FusionCoreの起動ログ・プラグイン読み込み診断")
+                    FeatureLine("Bootstrap・Native Library・Game Activityの起動イベント時系列")
+                    FeatureLine("実行診断ログのワンタップコピー・失敗後のランタイム再初期化")
+                    FeatureLine("AUMODのBepInEx属性・BasePlugin継承・コンストラクター検証")
                     FeatureLine("FusionCore由来のARM64 Native / CoreCLR資産をアプリ内にビルド統合")
                     FeatureLine("内蔵ランタイム起動ゲート・ストレージ権限チェック")
                     FeatureLine("DLL内部の.NETターゲット・BepInEx参照文字列の静的検出")
@@ -1031,9 +1034,14 @@ private fun FusionCoreStatusCard(
                 report.warnings.forEach { Text("注意：" + it, color = Color(0xFFFFD58A), style = MaterialTheme.typography.labelSmall) }
             }
             Text(
-                "内蔵経路は固定リビジョンのFusionCore由来ランタイムを分離プロセスで起動します。初回はAndroidの全ファイルアクセス許可が必要です。外部FusionCoreのボタンは従来どおり公開ゲーム選択画面を開きます。いずれもゲーム内MODロードは実機ログで確認してください。",
+                "内蔵経路は固定リビジョンのFusionCore由来ランタイムを分離プロセスで起動します。初回はAndroidの全ファイルアクセス許可が必要です。診断ログを確認するには、下の「FusionCoreフォルダーを指定」で内部ストレージ直下のFusionCoreフォルダーを選んでください。",
                 color = muted,
                 style = MaterialTheme.typography.labelSmall
+            )
+            Text(
+                "実機確認の順番：①内蔵ランタイムでAmong Usを起動 ②ゲームからアプリへ戻る ③「MOD管理」ページの「FusionCore 実行ログ診断」で「ログを確認」 ④「診断をコピー」で結果を保存。Chainloader完了後も、目的のMOD機能はゲーム内で別途確認します。",
+                color = Color(0xFFFFD58A),
+                style = MaterialTheme.typography.bodySmall
             )
         }
     }
