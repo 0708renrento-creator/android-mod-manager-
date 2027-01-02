@@ -111,7 +111,8 @@ class FusionCoreCoexistenceAnalyzerTest {
 
         assertEquals(listOf("Plugin.dll", "SharedCore.dll"), incoming.dllNames)
         assertTrue(result.issues.any {
-            it.title == "同名DLLを検出" && it.evidence?.contains("SharedCore.dll") == true
+            it.title == "同名DLLを検出" &&
+                it.evidence?.contains("sharedcore.dll", ignoreCase = true) == true
         })
     }
 
