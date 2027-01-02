@@ -377,11 +377,11 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 ### Phase 31 — AUMOD payload deployment through the embedded FusionCore runtime
 
 - Adds a user-confirmed install action for imported `.aumod` packages.
-- Revalidates the AUMOD manifest, exact Android / Among Us target, runtime declaration, ARM64 ABI, entry assembly and every declared payload SHA-256 before installation.
+- Revalidates the AUMOD manifest, exact Android / Among Us target, runtime declaration, device and manifest `arm64-v8a` ABI, entry assembly and every declared payload SHA-256 before installation.
 - Uses the existing bounded ZIP staging pipeline, then compares the staged payload path set against the manifest and compares the staged managed DLL path set against the declared `entrypoint` and `managed-library` roles.
-- Deploys the verified files into a dedicated subfolder under `FusionCore/com.innersloth.spacemafia/BepInEx/plugins`, preserving relative asset/config paths.
+- Deploys the verified files into `FusionCore/com.innersloth.spacemafia/BepInEx/plugins/mod-<full-archive-sha256>`, preserving relative asset/config paths. The full 256-bit archive hash, not an 8-character prefix, is the package identity.
 - Performs destination SHA-256 checks, records ownership only for files created by the manager, refuses to overwrite conflicting existing files, and removes newly created files/directories if installation fails.
-- Reruns the install preflight at confirmation time and ensures the analyzed manifest identity and loader match the manifest inspected immediately before deployment.
+- Reruns the install preflight at confirmation time, compares every staged payload hash with the manifest, saves all declared AUMOD entrypoint/managed-library DLL names for coexistence diagnostics, and ensures the analyzed manifest identity and loader match the manifest inspected immediately before deployment.
 - Keeps ZIP and standalone DLL workflows available; the AUMOD action is added alongside them.
 - Adds regression tests for AUMOD preflight acceptance as UNKNOWN (not runtime-compatible) and explicit rejection of AUMOD declared for a different loader.
 - Debug build uses `jp.androidmodmanager.phase31`; Phase 30 and earlier apps remain side by side. App-private settings and imported-file databases are not automatically migrated.
