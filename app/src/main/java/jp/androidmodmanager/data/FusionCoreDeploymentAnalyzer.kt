@@ -208,11 +208,24 @@ object FusionCoreDeploymentAnalyzer {
         val assemblyReferences = components.filter {
             it.startsWith("Assembly reference:", ignoreCase = true)
         }
-        if (assemblyFrameworks.isNotEmpty() || assemblyReferences.isNotEmpty()) {
+        val assemblyStringHints = components.filter {
+            it.startsWith("Assembly target framework string evidence:", ignoreCase = true) ||
+                it.startsWith("Assembly reference string evidence:", ignoreCase = true)
+        }
+        val hasParsedAssemblyMetadata = components.any {
+            it.equals("Assembly metadata: ECMA-335 metadata parsed", ignoreCase = true)
+        }
+        if (assemblyFrameworks.isNotEmpty() || assemblyReferences.isNotEmpty() || assemblyStringHints.isNotEmpty()) {
+            val detail = when {
+                hasParsedAssemblyMetadata ->
+                    "ECMA-335メタデータのTargetFrameworkAttribute / AssemblyRefテーブルから情報を読み取りました。参照名とバージョンは実データですが、FusionCore側の実装とのAPI・メソッド互換性までは照合していません。実行可能とは判定しません。"
+                else ->
+                    "DLL内に関連文字列が見つかりましたが、ECMA-335のAssemblyRefテーブルから読み取った参照ではありません。未検証の手掛かりとしてのみ扱います。実行可能とは判定しません。"
+            }
             unknown(
                 "DLL内部の実行環境情報を検出",
-                "DLLの限定範囲から.NETターゲットやBepInEx関連参照の文字列を検出しました。参照バージョン・メソッド互換性・実際のローダー解決までは確認できないため、実行可能判定には使えません。",
-                (assemblyFrameworks + assemblyReferences).take(12).joinToString("\n")
+                detail,
+                (assemblyFrameworks + assemblyReferences + assemblyStringHints).take(12).joinToString("\n")
             )
         }
 
