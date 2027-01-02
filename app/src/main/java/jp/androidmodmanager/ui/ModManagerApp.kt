@@ -117,6 +117,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
     var fusionCorePluginsLoading by remember { mutableStateOf(false) }
     var fusionRuntimeReport by remember { mutableStateOf<FusionCoreRuntimeReport?>(null) }
     var fusionRuntimeLoading by remember { mutableStateOf(false) }
+    var embeddedRuntimeLaunching by remember { mutableStateOf(false) }
     var fusionAssemblyReport by remember { mutableStateOf<FusionCoreAssemblyCompatibilityReport?>(null) }
     var fusionAssemblyLoading by remember { mutableStateOf(false) }
 
@@ -313,27 +314,33 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
         }
     }
     val launchEmbeddedRuntime: () -> Unit = {
-        val runtimeHost = FusionCoreRuntimeHost(context)
         scope.launch {
-            when (runtimeHost.launchAmongUs()) {
-                FusionCoreRuntimeLaunchResult.STARTED ->
-                    snackbar.showSnackbar("Androidが内蔵Bootstrap Activityの起動要求を受理しました。BepInExとChainloaderの完了はログ診断で確認してください。")
-                FusionCoreRuntimeLaunchResult.GAME_NOT_INSTALLED ->
-                    snackbar.showSnackbar("Android版Among Usがインストールされていません。")
-                FusionCoreRuntimeLaunchResult.DEVICE_ABI_UNSUPPORTED ->
-                    snackbar.showSnackbar("この端末は内蔵ランタイムが必要とするarm64-v8aに対応していません。")
-                FusionCoreRuntimeLaunchResult.GAME_ABI_NOT_SUPPORTED ->
-                    snackbar.showSnackbar("Among Us APKにarm64-v8a版libil2cpp.soがありません。")
-                FusionCoreRuntimeLaunchResult.GAME_ABI_SCAN_UNKNOWN ->
-                    snackbar.showSnackbar("Among Us APKのABIを完全に確認できないため、起動を保留しました。")
-                FusionCoreRuntimeLaunchResult.STORAGE_PERMISSION_REQUIRED -> {
-                    snackbar.showSnackbar("内蔵ランタイムにはFusionCore共有フォルダーへのストレージアクセス許可が必要です。")
-                    if (!runtimeHost.openStoragePermissionSettings()) {
-                        snackbar.showSnackbar("ストレージ権限の設定画面を開けませんでした。Androidのアプリ設定から許可してください。")
+            if (embeddedRuntimeLaunching) return@launch
+            embeddedRuntimeLaunching = true
+            try {
+                val runtimeHost = FusionCoreRuntimeHost(context)
+                when (runtimeHost.launchAmongUs()) {
+                    FusionCoreRuntimeLaunchResult.STARTED ->
+                        snackbar.showSnackbar("Androidが内蔵Bootstrap Activityの起動要求を受理しました。BepInExとChainloaderの完了はログ診断で確認してください。")
+                    FusionCoreRuntimeLaunchResult.GAME_NOT_INSTALLED ->
+                        snackbar.showSnackbar("Android版Among Usがインストールされていません。")
+                    FusionCoreRuntimeLaunchResult.DEVICE_ABI_UNSUPPORTED ->
+                        snackbar.showSnackbar("この端末は内蔵ランタイムが必要とするarm64-v8aに対応していません。")
+                    FusionCoreRuntimeLaunchResult.GAME_ABI_NOT_SUPPORTED ->
+                        snackbar.showSnackbar("Among Us APKにarm64-v8a版libil2cpp.soがありません。")
+                    FusionCoreRuntimeLaunchResult.GAME_ABI_SCAN_UNKNOWN ->
+                        snackbar.showSnackbar("Among Us APKのABIを完全に確認できないため、起動を保留しました。")
+                    FusionCoreRuntimeLaunchResult.STORAGE_PERMISSION_REQUIRED -> {
+                        snackbar.showSnackbar("内蔵ランタイムにはFusionCore共有フォルダーへのストレージアクセス許可が必要です。")
+                        if (!runtimeHost.openStoragePermissionSettings()) {
+                            snackbar.showSnackbar("ストレージ権限の設定画面を開けませんでした。Androidのアプリ設定から許可してください。")
+                        }
                     }
+                    FusionCoreRuntimeLaunchResult.LAUNCH_FAILED ->
+                        snackbar.showSnackbar("内蔵ランタイムを起動できませんでした。ログと必要な権限を確認してください。")
                 }
-                FusionCoreRuntimeLaunchResult.LAUNCH_FAILED ->
-                    snackbar.showSnackbar("内蔵ランタイムを起動できませんでした。ログと必要な権限を確認してください。")
+            } finally {
+                embeddedRuntimeLaunching = false
             }
         }
     }
@@ -432,6 +439,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                         onLaunchStarlight = launchStarlight,
                         onOpenSnrGuide = { GameIntegration(context).openSnrAndroidGuide() },
                         fusionCoreStatus = fusionCoreStatus,
+                        embeddedRuntimeLaunching = embeddedRuntimeLaunching,
                         fusionLaunchPreflight = fusionLaunchPreflight,
                         fusionLaunchPreflightLoading = fusionLaunchPreflightLoading,
                         onCheckFusionCoreLaunch = refreshFusionCoreLaunchPreflight,
@@ -786,6 +794,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
 private fun HomePage(
     files: List<ImportedFile>,
     gameStatus: GameInstallStatus,
+    embeddedRuntimeLaunching: Boolean,
     starlightStatus: ModLauncherStatus,
     fusionCoreStatus: FusionCoreStatus,
     fusionLaunchPreflight: FusionCoreLaunchPreflightReport?,
@@ -835,6 +844,7 @@ private fun HomePage(
                 preflightLoading = fusionLaunchPreflightLoading,
                 onLaunch = onLaunchFusionCore,
                 onLaunchEmbeddedRuntime = onLaunchEmbeddedRuntime,
+                embeddedRuntimeLaunching = embeddedRuntimeLaunching,
                 onChooseFolder = onChooseFusionCoreFolder,
                 onCheckLaunch = onCheckFusionCoreLaunch
             )
@@ -960,6 +970,7 @@ private fun FusionCoreStatusCard(
     preflightLoading: Boolean,
     onLaunch: () -> Unit,
     onLaunchEmbeddedRuntime: () -> Unit,
+    embeddedRuntimeLaunching: Boolean,
     onChooseFolder: () -> Unit,
     onCheckLaunch: () -> Unit
 ) {
@@ -990,8 +1001,12 @@ private fun FusionCoreStatusCard(
                 color = if (status.storageRootConfigured) Color(0xFF7DD6C1) else Color(0xFFFFD58A),
                 style = MaterialTheme.typography.bodySmall
             )
-            Button(onClick = onLaunchEmbeddedRuntime, modifier = Modifier.fillMaxWidth()) {
-                Text("内蔵ランタイムでAmong Usを起動")
+            Button(
+                onClick = onLaunchEmbeddedRuntime,
+                enabled = !embeddedRuntimeLaunching,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (embeddedRuntimeLaunching) "内蔵ランタイム起動中…" else "内蔵ランタイムでAmong Usを起動")
             }
             OutlinedButton(onClick = onLaunch, modifier = Modifier.fillMaxWidth()) {
                 Text(if (status.installed) "外部FusionCoreのゲーム選択画面を開く" else "外部FusionCore公式配布ページ")
