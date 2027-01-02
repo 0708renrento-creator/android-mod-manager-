@@ -56,9 +56,12 @@ internal object AumodBepInExEntrypointAnalyzer {
         "method[cc=0;generic=0;hasThis=true;explicitThis=false;sentinel=false;return=void;parameters=]"
 
     private val pluginGuidPattern = Regex("[A-Za-z0-9._-]{1,512}")
-    private val pluginVersionPattern = Regex(
-        "^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:\\.(?:0|[1-9]\\d*))?(?:\\.(?:0|[1-9]\\d*))?(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    // BepInEx first parses SemanticVersioning.Version (strict SemVer), then falls back
+    // to System.Version, which accepts 2-4 numeric components and leading zeroes.
+    private val pluginSemanticVersionPattern = Regex(
+        """^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"""
     )
+    private val pluginLegacyVersionPattern = Regex("""^\\d+\\.\\d+(?:\\.\\d+){0,2}$""")
 
     fun inspectArchive(
         archiveFile: File,
@@ -384,7 +387,8 @@ internal object AumodBepInExEntrypointAnalyzer {
         val name = attribute.name
         val version = attribute.version
         if (guid.isNullOrEmpty() || !pluginGuidPattern.matches(guid) ||
-            name == null || version.isNullOrEmpty() || !pluginVersionPattern.matches(version)
+            name == null || version.isNullOrEmpty() ||
+            (!pluginSemanticVersionPattern.matches(version) && !pluginLegacyVersionPattern.matches(version))
         ) return PluginMetadataResult.INVALID
         return PluginMetadataResult.VALID
     }
