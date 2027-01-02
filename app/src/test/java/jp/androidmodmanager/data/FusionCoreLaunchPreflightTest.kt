@@ -65,7 +65,7 @@ class FusionCoreLaunchPreflightTest {
         ))
         assertTrue(r.canOpenFusionCore)
         assertTrue(r.isGameLaunchCandidate)
-        assertFalse(r.directBootstrapAvailable)
+        assertEquals(false, r.bootstrapActivityExported)
         assertTrue(r.launchRouteSummary.contains("SelectorActivity"))
         assertTrue(r.launchRouteSummary.contains("exported=false"))
         assertTrue(r.warnings.any { it.contains("直接呼び出さず") })
