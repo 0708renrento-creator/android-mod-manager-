@@ -430,6 +430,11 @@ internal object AumodBepInExEntrypointAnalyzer {
                     method.isVirtual && !method.isNewSlot
             }
         ) return PluginLoadResult.FOUND
+        if (loadMethods.any { method ->
+                method.normalizedSignature == BASE_PLUGIN_LOAD_SIGNATURE &&
+                    method.isAbstract && method.isVirtual && !method.isNewSlot
+            }
+        ) return PluginLoadResult.MISSING
         if (loadMethods.any { it.normalizedSignature == null }) return PluginLoadResult.UNKNOWN
 
         val baseName = currentType.baseTypeFullName ?: return if (currentType.baseTypeIsUnknown) {
