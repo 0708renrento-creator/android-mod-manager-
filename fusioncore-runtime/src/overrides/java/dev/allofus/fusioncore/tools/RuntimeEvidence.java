@@ -4,10 +4,7 @@ import android.content.Context;
 import android.os.Process;
 import android.util.Log;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -25,6 +22,8 @@ public final class RuntimeEvidence {
     private static final String TAG = "FusionRuntimeEvidence";
     private static final String FILE_NAME = "fusioncore-runtime-events.tsv";
     private static final int MAX_READ_BYTES = 64 * 1024;
+    private static final int MAX_FILE_BYTES = 256 * 1024;
+    private static final Object JOURNAL_LOCK = new Object();
     private static final Pattern SESSION_PATTERN = Pattern.compile(
             "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
     );
@@ -69,23 +68,25 @@ public final class RuntimeEvidence {
     public static String read(Context context) {
         File file = new File(context.getApplicationContext().getFilesDir(), FILE_NAME);
         if (!file.isFile()) return "";
-        try (RandomAccessFile input = new RandomAccessFile(file, "r");
-             FileChannel channel = input.getChannel();
-             FileLock ignored = channel.lock(0L, Long.MAX_VALUE, true)) {
-            long length = input.length();
-            long offset = Math.max(0L, length - MAX_READ_BYTES);
-            input.seek(offset);
-            byte[] bytes = new byte[(int) (length - offset)];
-            input.readFully(bytes);
-            String result = new String(bytes, StandardCharsets.UTF_8);
-            if (offset > 0L) {
-                int firstNewline = result.indexOf('\n');
-                return firstNewline >= 0 ? result.substring(firstNewline + 1) : "";
+        synchronized (JOURNAL_LOCK) {
+            try (RandomAccessFile input = new RandomAccessFile(file, "r");
+                 FileChannel channel = input.getChannel();
+                 FileLock ignored = channel.lock(0L, Long.MAX_VALUE, true)) {
+                long length = input.length();
+                long offset = Math.max(0L, length - MAX_READ_BYTES);
+                input.seek(offset);
+                byte[] bytes = new byte[(int) (length - offset)];
+                input.readFully(bytes);
+                String result = new String(bytes, StandardCharsets.UTF_8);
+                if (offset > 0L) {
+                    int firstNewline = result.indexOf('\n');
+                    return firstNewline >= 0 ? result.substring(firstNewline + 1) : "";
+                }
+                return result;
+            } catch (Exception error) {
+                Log.e(TAG, "Failed to read runtime evidence journal", error);
+                return "";
             }
-            return result;
-        } catch (Exception error) {
-            Log.e(TAG, "Failed to read runtime evidence journal", error);
-            return "";
         }
     }
 
@@ -108,19 +109,17 @@ public final class RuntimeEvidence {
             if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
                 throw new IllegalStateException("Cannot create runtime evidence directory");
             }
-            if (truncate) {
+            synchronized (JOURNAL_LOCK) {
                 try (RandomAccessFile output = new RandomAccessFile(file, "rw");
                      FileChannel channel = output.getChannel();
                      FileLock ignored = channel.lock()) {
-                    output.setLength(0L);
-                    output.seek(0L);
-                    writeFully(channel, bytes);
-                    channel.force(true);
-                }
-            } else {
-                try (FileOutputStream output = new FileOutputStream(file, true);
-                     FileChannel channel = output.getChannel();
-                     FileLock ignored = channel.lock()) {
+                    if (truncate) {
+                        output.setLength(0L);
+                        output.seek(0L);
+                    } else {
+                        compactIfNeeded(output, channel);
+                        output.seek(output.length());
+                    }
                     writeFully(channel, bytes);
                     channel.force(true);
                 }
@@ -128,6 +127,33 @@ public final class RuntimeEvidence {
         } catch (Exception error) {
             Log.e(TAG, "Failed to append runtime event " + event, error);
         }
+    }
+
+    /**
+     * Keep the journal bounded even if an Activity lifecycle repeatedly emits events.
+     * We retain only whole recent lines; the current session request normally remains in
+     * the retained portion because a session contains a small, finite number of milestones.
+     */
+    private static void compactIfNeeded(RandomAccessFile file, FileChannel channel) throws Exception {
+        long length = file.length();
+        if (length <= MAX_FILE_BYTES) return;
+        long offset = Math.max(0L, length - MAX_READ_BYTES);
+        file.seek(offset);
+        byte[] tail = new byte[(int) (length - offset)];
+        file.readFully(tail);
+        int start = 0;
+        if (offset > 0L) {
+            while (start < tail.length && tail[start] != '\n') start++;
+            if (start < tail.length) start++;
+        }
+        file.setLength(0L);
+        file.seek(0L);
+        if (start < tail.length) {
+            byte[] retained = new byte[tail.length - start];
+            System.arraycopy(tail, start, retained, 0, retained.length);
+            writeFully(channel, retained);
+        }
+        file.seek(file.length());
     }
 
     private static void writeFully(FileChannel channel, byte[] bytes) throws Exception {
