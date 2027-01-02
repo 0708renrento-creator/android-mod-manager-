@@ -253,6 +253,9 @@ class FusionCoreIntegration(private val context: Context) {
                                     val parsed = evidence.metadataParsed &&
                                         !evidence.assemblyName.isNullOrBlank() &&
                                         !evidence.assemblyVersion.isNullOrBlank()
+                                    if (parsed && !evidence.apiSurfaceComplete) {
+                                        uninspectedFiles += "$relativePath（API定義一覧が安全な解析上限を超えました。不在判定は省略）"
+                                    }
                                     if (isPluginFolder) {
                                         pluginAssemblies += FusionCorePluginAssembly(
                                             fileName = node.name.orEmpty(),
