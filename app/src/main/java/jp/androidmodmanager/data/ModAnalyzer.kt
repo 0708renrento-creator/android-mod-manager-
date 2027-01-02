@@ -307,7 +307,7 @@ class ModAnalyzer(private val context: Context) {
                     version = manifest.version
                     author = manifest.author
                     gameVersion = manifest.gameVersion
-                    loader = manifest.runtime + " API " + manifest.runtimeApi
+                    loader = "BepInEx Fusion"
                     modId = manifest.modId
                     architecture = manifest.abis.joinToString(",")
                     managedAssembly = true
@@ -332,7 +332,7 @@ class ModAnalyzer(private val context: Context) {
                     manifest.files.take(32).forEach { declaration ->
                         components += "AUMOD " + declaration.role + ": " + declaration.path
                     }
-                    warnings += "AUMODの形式・対象・全ペイロードのSHA-256・managed DLLヘッダーを検証しました。ただし独自ゲーム内ローダーはまだ未実装のため、この段階ではゲームへの導入・起動は行いません。"
+                    warnings += "AUMODの形式・対象・全ペイロードのSHA-256・managed DLLヘッダーを検証しました。導入時にも再検証し、ユーザー確認後にFusionCore/BepInEx/pluginsへ配置します。静的検査はゲーム内動作を保証しません。"
                 } catch (error: Exception) {
                     warnings += "AUMOD検証に失敗しました：" + (error.message ?: "不明なエラー")
                 }
