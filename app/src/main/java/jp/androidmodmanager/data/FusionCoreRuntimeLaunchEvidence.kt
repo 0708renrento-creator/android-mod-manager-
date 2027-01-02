@@ -6,6 +6,7 @@ internal enum class FusionCoreRuntimeEvidenceState {
     BOOTSTRAP_START_NOT_CONFIRMED,
     BOOTSTRAP_PROCESS_NOT_REACHED,
     FALLBACK_STUB_REACHED,
+    BOOTSTRAP_FAILED_AT_PHASE,
     GAME_CONTEXT_PREPARATION_FAILED,
     GAME_ACTIVITY_HOOK_INSTALL_FAILED,
     FUSION_NATIVE_INITIALIZATION_INCOMPLETE,
@@ -116,6 +117,20 @@ internal object FusionCoreRuntimeLaunchEvidenceAnalyzer {
             return result(
                 FusionCoreRuntimeEvidenceState.FALLBACK_STUB_REACHED,
                 "ゲームActivityへの引き継ぎに失敗し、FusionCoreのフォールバックStubで停止しました（${fallback.detail}）。",
+                request.sessionId,
+                sessionEvents.size
+            )
+        }
+
+        val bootstrapError = last("BOOTSTRAP_PHASE_ERROR")
+        if (bootstrapError != null) {
+            val lastPhase = sessionEvents.lastOrNull {
+                it.type.startsWith("BOOTSTRAP_PHASE_") && it.type != "BOOTSTRAP_PHASE_ERROR" &&
+                    it.timestampMs <= bootstrapError.timestampMs
+            }
+            return result(
+                FusionCoreRuntimeEvidenceState.BOOTSTRAP_FAILED_AT_PHASE,
+                "FusionCore Bootstrap内部で失敗しました。最後に観測した段階：${lastPhase?.type ?: "不明"}。Bootstrapの詳細エラーはAndroid LogcatのタグFusionCoreで確認してください。",
                 request.sessionId,
                 sessionEvents.size
             )
