@@ -16,6 +16,8 @@ internal enum class AumodEntrypointStatus {
     PLUGIN_CONSTRUCTOR_NOT_FOUND,
     PLUGIN_LOAD_OVERRIDE_MISSING,
     PLUGIN_LOAD_OVERRIDE_UNKNOWN,
+    PROCESS_FILTER_MISMATCH,
+    PROCESS_FILTER_UNKNOWN,
     BEPINPLUGIN_METADATA_INVALID,
     BEPINPLUGIN_METADATA_UNKNOWN,
     NOT_BEPINEX_IL2CPP_PLUGIN,
@@ -51,6 +53,7 @@ internal object AumodBepInExEntrypointAnalyzer {
     private enum class InheritanceResult { YES, NO, UNKNOWN }
     private enum class PluginMetadataResult { VALID, INVALID, UNKNOWN }
     private enum class PluginLoadResult { FOUND, MISSING, UNKNOWN }
+    private enum class PluginProcessResult { MATCH, NOT_SPECIFIED, MISMATCH, UNKNOWN }
 
     private const val BASE_PLUGIN_LOAD_SIGNATURE =
         "method[cc=0;generic=0;hasThis=true;explicitThis=false;sentinel=false;return=void;parameters=]"
@@ -227,9 +230,33 @@ internal object AumodBepInExEntrypointAnalyzer {
         }
 
         val allEvidence = evidenceByAssemblyName.values.toList()
+        val processCompatibleCandidates = mutableListOf<AssemblyTypeDefinitionEvidence>()
+        var processFilterUnknown = false
+        instantiableCandidates.forEach { candidate ->
+            when (processFilterResult(entryMetadata, candidate, allEvidence)) {
+                PluginProcessResult.MATCH, PluginProcessResult.NOT_SPECIFIED ->
+                    processCompatibleCandidates += candidate
+                PluginProcessResult.MISMATCH -> Unit
+                PluginProcessResult.UNKNOWN -> processFilterUnknown = true
+            }
+        }
+        if (processCompatibleCandidates.isEmpty()) {
+            return if (processFilterUnknown) {
+                report(
+                    AumodEntrypointStatus.PROCESS_FILTER_UNKNOWN,
+                    "BepInProcess属性を完全に読み取れず、Among Us向けか確認できません。"
+                )
+            } else {
+                report(
+                    AumodEntrypointStatus.PROCESS_FILTER_MISMATCH,
+                    "このプラグインのBepInProcess属性はAmong Us（Among Us.exe）を対象にしていません。"
+                )
+            }
+        }
+
         val loadVerifiedCandidates = mutableListOf<AssemblyTypeDefinitionEvidence>()
         var loadUnknown = false
-        instantiableCandidates.forEach { candidate ->
+        processCompatibleCandidates.forEach { candidate ->
             when (findConcreteLoadImplementation(entryMetadata, candidate, allEvidence, mutableSetOf(), 0)) {
                 PluginLoadResult.FOUND -> loadVerifiedCandidates += candidate
                 PluginLoadResult.UNKNOWN -> loadUnknown = true
@@ -327,9 +354,32 @@ internal object AumodBepInExEntrypointAnalyzer {
             )
         }
         val all = listOf(entry) + managedLibraries
+        val processCompatibleCandidates = mutableListOf<AssemblyTypeDefinitionEvidence>()
+        var processFilterUnknown = false
+        instantiableCandidates.forEach { candidate ->
+            when (processFilterResult(entry, candidate, all)) {
+                PluginProcessResult.MATCH, PluginProcessResult.NOT_SPECIFIED ->
+                    processCompatibleCandidates += candidate
+                PluginProcessResult.MISMATCH -> Unit
+                PluginProcessResult.UNKNOWN -> processFilterUnknown = true
+            }
+        }
+        if (processCompatibleCandidates.isEmpty()) {
+            return if (processFilterUnknown) {
+                report(
+                    AumodEntrypointStatus.PROCESS_FILTER_UNKNOWN,
+                    "BepInProcess属性を完全に読み取れません。"
+                )
+            } else {
+                report(
+                    AumodEntrypointStatus.PROCESS_FILTER_MISMATCH,
+                    "Among Us向けのBepInProcessフィルターがありません。"
+                )
+            }
+        }
         val loadVerifiedCandidates = mutableListOf<AssemblyTypeDefinitionEvidence>()
         var loadUnknown = false
-        instantiableCandidates.forEach { candidate ->
+        processCompatibleCandidates.forEach { candidate ->
             when (findConcreteLoadImplementation(entry, candidate, all, mutableSetOf(), 0)) {
                 PluginLoadResult.FOUND -> loadVerifiedCandidates += candidate
                 PluginLoadResult.UNKNOWN -> loadUnknown = true
@@ -404,6 +454,71 @@ internal object AumodBepInExEntrypointAnalyzer {
                 !method.isStatic &&
                 method.normalizedSignature?.substringAfter(";parameters=", missingDelimiterValue = "") == "]"
         }
+
+    /**
+     * BepInEx MetadataHelper resolves BepInProcess with inheritance enabled.
+     * Mirror that base-type walk so the entrypoint is not accepted when Chainloader
+     * would discard it for a different process name.
+     */
+    private fun processFilterResult(
+        entryAssembly: ManagedAssemblyMetadataEvidence,
+        entryType: AssemblyTypeDefinitionEvidence,
+        assemblies: List<ManagedAssemblyMetadataEvidence>
+    ): PluginProcessResult {
+        val filters = mutableListOf<String>()
+        val visited = mutableSetOf<String>()
+        var currentAssembly = entryAssembly
+        var currentType = entryType
+
+        repeat(32) {
+            val identity = (currentAssembly.assemblyName.orEmpty() + "!" + currentType.fullName)
+                .lowercase(Locale.ROOT)
+            if (!visited.add(identity)) return PluginProcessResult.UNKNOWN
+
+            val attributes = currentAssembly.bepInProcessAttributes
+                .filter { it.typeFullName == currentType.fullName }
+            if (attributes.any { !it.argumentsDecoded || it.processName.isNullOrBlank() }) {
+                return PluginProcessResult.UNKNOWN
+            }
+            filters += attributes.mapNotNull { it.processName }
+
+            val baseName = currentType.baseTypeFullName ?: return if (currentType.baseTypeIsUnknown) {
+                PluginProcessResult.UNKNOWN
+            } else {
+                if (filters.isEmpty()) PluginProcessResult.NOT_SPECIFIED
+                else if (filters.any(FusionCoreBepInProcessIdentity::matches)) PluginProcessResult.MATCH
+                else PluginProcessResult.MISMATCH
+            }
+            val baseAssembly = currentType.baseTypeAssemblyName
+            if (baseName == BASE_PLUGIN_TYPE &&
+                baseAssembly.equals(BASE_PLUGIN_ASSEMBLY, ignoreCase = true)
+            ) {
+                return if (filters.isEmpty()) PluginProcessResult.NOT_SPECIFIED
+                else if (filters.any(FusionCoreBepInProcessIdentity::matches)) PluginProcessResult.MATCH
+                else PluginProcessResult.MISMATCH
+            }
+            if (baseName == "System.Object" || baseName == "System.ValueType" || baseName == "System.Enum") {
+                return if (filters.isEmpty()) PluginProcessResult.NOT_SPECIFIED
+                else if (filters.any(FusionCoreBepInProcessIdentity::matches)) PluginProcessResult.MATCH
+                else PluginProcessResult.MISMATCH
+            }
+
+            val owner = if (baseAssembly.isNullOrBlank() ||
+                baseAssembly.equals(currentAssembly.assemblyName, ignoreCase = true)
+            ) {
+                currentAssembly
+            } else {
+                assemblies.singleOrNull {
+                    it.assemblyName.equals(baseAssembly, ignoreCase = true)
+                } ?: return PluginProcessResult.UNKNOWN
+            }
+            val parent = owner.typeDefinitions.singleOrNull { it.fullName == baseName }
+                ?: return PluginProcessResult.UNKNOWN
+            currentAssembly = owner
+            currentType = parent
+        }
+        return PluginProcessResult.UNKNOWN
+    }
 
     /**
      * BepInEx.Unity.IL2CPP.BasePlugin declares public abstract void Load().
