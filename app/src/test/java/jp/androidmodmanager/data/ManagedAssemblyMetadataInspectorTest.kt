@@ -45,6 +45,12 @@ class ManagedAssemblyMetadataInspectorTest {
         )
         assertTrue(evidence.memberReferences.all { it.declaringType == "Sample.Api.Greeter" ||
             it.declaringType == "System.Runtime.Versioning.TargetFrameworkAttribute" })
+        val voidNoArgs = "method[cc=0;generic=0;hasThis=false;explicitThis=false;sentinel=false;return=void;parameters=]"
+        assertTrue(evidence.memberReferences.all { it.normalizedSignature == voidNoArgs })
+        assertTrue(greeter.methods.all {
+            it.normalizedSignature == voidNoArgs && it.externallyVisible
+        })
+        assertTrue(evidence.memberReferences.all { it.signatureFingerprint?.length == 64 })
     }
 
     @Test
