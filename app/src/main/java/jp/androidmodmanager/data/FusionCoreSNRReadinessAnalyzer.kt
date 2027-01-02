@@ -21,11 +21,11 @@ data class FusionCoreSNRReadinessReport(
 )
 
 object FusionCoreSNRReadinessAnalyzer {
-    private val requiredRuntimeAssemblies = listOf(
-        "BepInEx.Unity.IL2CPP",
-        "BepInEx.Core",
-        "0Harmony",
-        "Il2CppInterop.Runtime"
+    private val requiredRuntimeAssemblyGroups = listOf(
+        listOf("BepInEx.Unity.IL2CPP"),
+        listOf("BepInEx.Core"),
+        listOf("0Harmony", "HarmonyX"),
+        listOf("Il2CppInterop.Runtime")
     )
 
     fun analyze(
@@ -43,9 +43,9 @@ object FusionCoreSNRReadinessAnalyzer {
             value.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
 
         val availableRuntimeNames = runtimeAssemblies.map { normalize(it.name) }.toSet()
-        val missingRuntime = requiredRuntimeAssemblies.filter {
-            normalize(it) !in availableRuntimeNames
-        }
+        val missingRuntime = requiredRuntimeAssemblyGroups
+            .filter { aliases -> aliases.none { normalize(it) in availableRuntimeNames } }
+            .map { aliases -> aliases.joinToString(" / ") }
 
         val snrPaths = snrPlugins.map { it.relativePath }.toSet()
         val snrDependencyFindings = dependencyFindings.filter { it.pluginFile in snrPaths }
