@@ -74,7 +74,8 @@ The digest below is illustrative; package builders must put the actual SHA-256 o
 - The target game version must be explicit; wildcard values are not accepted.
 - Exactly one file must use the entrypoint role. It must match entryAssembly and be a managed PE/CLR DLL.
 - Other managed assemblies use managed-library. Non-code payloads use asset or config.
-- For runtimeApi 1.0, the entryAssembly must contain at least one concrete class with a BepInEx.BepInPlugin custom attribute and a base-type chain that resolves to BepInEx.Unity.IL2CPP.BasePlugin. The chain may pass through managed-library assemblies declared in the same package.
+- For runtimeApi 1.0, the entryAssembly must contain at least one public, concrete class with a directly-declared BepInEx.BepInPlugin custom attribute and a base-type chain that resolves to BepInEx.Unity.IL2CPP.BasePlugin. The chain may pass through managed-library assemblies declared in the same package.
+- The plugin class must have a public, parameterless instance constructor so BepInEx IL2CPP Chainloader can instantiate it.
 - The manager checks the entry class's CLR metadata without executing it. An unknown or incomplete metadata surface, unresolved TypeSpec base, missing plugin attribute, or different loader base class is not accepted for AUMOD deployment.
 - Native .so libraries, Windows executables, APK/DEX/JAR payloads, common script/bytecode extensions, and DLLs mislabelled as assets/config are rejected. Asset/config payloads are also checked for common PE, ELF, DEX, Mach-O, Java class, WebAssembly, nested archive, gzip and shell-script signatures.
 - Payload count is capped at 128; managed assemblies at 16; archive entries at 256; one payload file at 128 MiB; total expanded payload at 256 MiB; manifest at 256 KiB; archive at 512 MiB.
