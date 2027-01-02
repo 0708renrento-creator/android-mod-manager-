@@ -1,6 +1,8 @@
 package jp.androidmodmanager.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CompatibilityAnalyzerTest {
@@ -17,13 +19,55 @@ class CompatibilityAnalyzerTest {
         dependencies: String = "[]",
         format: String = "JSON metadata",
         managed: Boolean? = null,
-        components: String = ""
+        components: String = "",
+        stableId: String? = id
     ) = ModMetadata(
         fileId = id, analyzedAt = 1, detectedFormat = format, modName = name,
         version = "1.0.0", author = null, gameVersion = game, loader = loader,
         architecture = null, managedAssembly = managed, manifestPath = "manifest.json",
-        detectedComponents = components, warnings = "", modId = id, dependenciesJson = dependencies
+        detectedComponents = components, warnings = "", modId = stableId, dependenciesJson = dependencies
     )
+
+    @Test fun differentStableIdsWithSameDisplayNameAreNotTreatedAsDuplicate() {
+        val report = CompatibilityAnalyzer.assessProfile(
+            listOf(file("one"), file("two")),
+            listOf(
+                metadata("one", name = "Shared Display Name", stableId = "org.example.one"),
+                metadata("two", name = "Shared Display Name", stableId = "org.example.two")
+            ),
+            setOf("one", "two"),
+            "2026.1"
+        )
+        assertFalse(report.issues.any { it.title == "MOD識別子の重複" })
+        assertEquals(CompatibilityState.COMPATIBLE, report.state)
+    }
+
+    @Test fun sameStableIdBlocksEvenWhenDisplayNamesDiffer() {
+        val report = CompatibilityAnalyzer.assessProfile(
+            listOf(file("one"), file("two")),
+            listOf(
+                metadata("one", name = "First Name", stableId = "org.example.same"),
+                metadata("two", name = "Second Name", stableId = "org.example.same")
+            ),
+            setOf("one", "two"),
+            "2026.1"
+        )
+        assertTrue(report.issues.any { it.title == "MOD識別子の重複" })
+        assertEquals(CompatibilityState.INCOMPATIBLE, report.state)
+    }
+
+    @Test fun displayNameIsUsedAsDuplicateFallbackOnlyWhenStableIdsAreMissing() {
+        val report = CompatibilityAnalyzer.assessProfile(
+            listOf(file("one"), file("two")),
+            listOf(
+                metadata("one", name = "Legacy Mod", stableId = null),
+                metadata("two", name = "Legacy Mod", stableId = null)
+            ),
+            setOf("one", "two"),
+            "2026.1"
+        )
+        assertTrue(report.issues.any { it.title == "MOD識別子の重複" })
+    }
 
     @Test fun missingAnalysisIsUnknown() {
         val report = CompatibilityAnalyzer.assessProfile(listOf(file("a")), emptyList(), setOf("a"), "2026.1")
