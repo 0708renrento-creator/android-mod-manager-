@@ -462,4 +462,5 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 - The runtime report now shows the latest 30 events from the current launch session, including Bootstrap phases, native library routing, game Application initialization, and game Activity lifecycle.
 - Adds a one-tap copy action for the runtime report. It combines the current status, phase/event timeline, plugin discovery/load records, errors and warnings, crash excerpt, and bounded BepInEx log excerpt into clipboard text.
 - Event output stays bounded and does not include game chat, user account credentials, or message content. The copy is initiated only when the user presses the diagnostic copy button.
+- When Bootstrap ends with a recorded error, the app waits briefly for the error event to be written, then terminates only the isolated `:fusion_runtime` process. This clears stale Instrumentation and GameClassLoader state before the next attempt; a normal game Activity handoff does not trigger process termination.
 - Debug package uses `jp.androidmodmanager.phase38` and `0.38.0-phase38`; previous phase apps remain side by side.
