@@ -825,7 +825,7 @@ object ManagedAssemblyMetadataInspector {
                         baseTypeAssemblyName = base?.second,
                         isAbstract = type.isAbstract,
                         isInterface = type.isInterface,
-                        baseTypeIsUnknown = type.baseTypeIsUnknown
+                        baseTypeIsUnknown = type.extendsCodedIndex != 0 && base == null
                     )
                 )
             }
