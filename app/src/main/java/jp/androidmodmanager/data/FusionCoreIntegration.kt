@@ -427,7 +427,7 @@ class FusionCoreIntegration(private val context: Context) {
         } else {
             "空の導入フォルダーも整理しました"
         }
-        "管理対象MODを削除しました：$removedFiles件 / $leftoverMessage"
+        "管理対象MODを削除しました：${removedFiles}件 / $leftoverMessage"
     }
 
     private data class PluginTreeSummary(
