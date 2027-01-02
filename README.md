@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 33
+# Among Us MOD Manager (Android) — Phase 34
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -414,3 +414,14 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 - Debug package uses `jp.androidmodmanager.phase33` and `0.33.0-phase33`; previous installations remain side by side. No Room schema change.
 
 **Phase 33 boundary:** a resumed game Activity proves that FusionCore reached the game's Android Activity lifecycle, not that Unity rendered successfully. A post-launch BepInEx Chainloader completion marker is stronger loader evidence, but it still does not prove that a specific MOD assembly was accepted or that its features work. Among Us Unity rendering, CoreCLR, IL2CPP, BepInEx plugin discovery and actual in-game behavior still require a physical-device run and the resulting logs.
+
+
+### Phase 34 — AUMOD entrypoint is checked against BepInEx IL2CPP discovery
+
+- Extends the bounded ECMA-335 reader to extract TypeDef base types, abstract/interface flags, and the declaring TypeDef rows for BepInEx.BepInPlugin custom attributes.
+- Adds a read-only AUMOD entrypoint validator. It verifies the manifest-declared entry assembly and managed libraries, rechecks their payload SHA-256 values, and resolves the candidate plugin's base-type chain across managed libraries packaged in the same AUMOD.
+- AUMOD deployment now requires at least one concrete class with BepInPlugin metadata that reaches BepInEx.Unity.IL2CPP.BasePlugin. A managed DLL without Chainloader plugin metadata, a different loader's plugin, an abstract/interface-only assembly, an unknown/incomplete CLR surface, or an unresolved base chain is not installed as a BepInEx plugin.
+- The validator is bounded to 16 managed assemblies, 8 MiB per assembly and 32 MiB aggregate analysis input. Exceeding a bound produces an Unknown result and does not silently pass.
+- This inspection does not load or execute the DLL. It verifies the static entrypoint shape expected by BepInEx IL2CPP; runtime binding, game API availability, Chainloader loading, and gameplay still require a device run.
+- Keeps generic ZIP and standalone DLL installation paths unchanged. No Room schema or install-registry format change.
+- Debug build uses `jp.androidmodmanager.phase34` and `0.34.0-phase34`; prior phase packages remain side by side.
