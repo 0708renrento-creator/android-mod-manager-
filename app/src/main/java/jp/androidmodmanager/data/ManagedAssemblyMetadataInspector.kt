@@ -1,6 +1,7 @@
 package jp.androidmodmanager.data
 
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.Locale
 
 data class AssemblyReferenceEvidence(
@@ -486,8 +487,7 @@ object ManagedAssemblyMetadataInspector {
                 val nameIndex = readIndex(bytes, nameOffset, stringWidth) ?: return@repeat
                 val cultureIndex = readIndex(bytes, nameOffset + stringWidth, stringWidth) ?: return@repeat
                 val keyOrToken = readHeapBlob(bytes, blobs, keyIndex)
-                    ?.takeIf { it.isNotEmpty() }
-                    ?.joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
+                    ?.let { toPublicKeyToken(it, flags) }
                 val name = readHeapString(bytes, strings, nameIndex)
                 if (name.isNotBlank()) {
                     add(
@@ -502,6 +502,24 @@ object ManagedAssemblyMetadataInspector {
                 }
             }
         }
+    }
+
+    /**
+     * Normalizes a public-key blob to the fixed-size .NET public-key token.
+     * AssemblyRef rows with the PublicKey flag contain the full key and use the
+     * last eight bytes of its SHA-1 hash, reversed. Other rows contain the token.
+     * Invalid or non-standard blobs are omitted instead of being persisted verbatim.
+     */
+    private fun toPublicKeyToken(blob: ByteArray, flags: Long): String? {
+        if (blob.isEmpty()) return null
+        val token = if ((flags and ASSEMBLY_REF_PUBLIC_KEY_FLAG) != 0L) {
+            MessageDigest.getInstance("SHA-1").digest(blob).takeLast(PUBLIC_KEY_TOKEN_BYTES).reversed()
+        } else {
+            if (blob.size != PUBLIC_KEY_TOKEN_BYTES) return null
+            blob.toList()
+        }
+        if (token.size != PUBLIC_KEY_TOKEN_BYTES) return null
+        return token.joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
     }
 
     private fun decodeTargetFrameworkAttribute(blob: ByteArray): String? {
@@ -611,5 +629,7 @@ object ManagedAssemblyMetadataInspector {
     private const val MAX_FRAMEWORKS = 6
     private const val MAX_STRING_BYTES = 4096
     private const val MAX_BLOB_BYTES = 4096
+    private const val ASSEMBLY_REF_PUBLIC_KEY_FLAG = 0x0001L
+    private const val PUBLIC_KEY_TOKEN_BYTES = 8
     private const val MAX_NAME_LENGTH = 256
 }
