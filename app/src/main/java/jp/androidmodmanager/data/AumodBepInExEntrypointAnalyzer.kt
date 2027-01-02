@@ -14,6 +14,8 @@ internal enum class AumodEntrypointStatus {
     BEPINPLUGIN_ATTRIBUTE_MISSING,
     NO_CONCRETE_PLUGIN_CLASS,
     PLUGIN_CONSTRUCTOR_NOT_FOUND,
+    PLUGIN_LOAD_OVERRIDE_MISSING,
+    PLUGIN_LOAD_OVERRIDE_UNKNOWN,
     BEPINPLUGIN_METADATA_INVALID,
     BEPINPLUGIN_METADATA_UNKNOWN,
     NOT_BEPINEX_IL2CPP_PLUGIN,
@@ -48,6 +50,10 @@ internal object AumodBepInExEntrypointAnalyzer {
 
     private enum class InheritanceResult { YES, NO, UNKNOWN }
     private enum class PluginMetadataResult { VALID, INVALID, UNKNOWN }
+    private enum class PluginLoadResult { FOUND, MISSING, UNKNOWN }
+
+    private const val BASE_PLUGIN_LOAD_SIGNATURE =
+        "method[cc=0;generic=0;hasThis=true;explicitThis=false;sentinel=false;return=void;parameters=]"
 
     private val pluginGuidPattern = Regex("[A-Za-z0-9._-]{1,512}")
     private val pluginVersionPattern = Regex(
@@ -218,9 +224,32 @@ internal object AumodBepInExEntrypointAnalyzer {
         }
 
         val allEvidence = evidenceByAssemblyName.values.toList()
+        val loadVerifiedCandidates = mutableListOf<AssemblyTypeDefinitionEvidence>()
+        var loadUnknown = false
+        instantiableCandidates.forEach { candidate ->
+            when (findConcreteLoadImplementation(entryMetadata, candidate, allEvidence, mutableSetOf(), 0)) {
+                PluginLoadResult.FOUND -> loadVerifiedCandidates += candidate
+                PluginLoadResult.UNKNOWN -> loadUnknown = true
+                PluginLoadResult.MISSING -> Unit
+            }
+        }
+        if (loadVerifiedCandidates.isEmpty()) {
+            return if (loadUnknown) {
+                report(
+                    AumodEntrypointStatus.PLUGIN_LOAD_OVERRIDE_UNKNOWN,
+                    "BepInEx BasePlugin.Load()に対応する具象オーバーライドを完全に確認できませんでした。"
+                )
+            } else {
+                report(
+                    AumodEntrypointStatus.PLUGIN_LOAD_OVERRIDE_MISSING,
+                    "BepInEx BasePlugin.Load()を実装するpublic・instance・virtual overrideがありません。Chainloaderはこのプラグインを読み込めません。"
+                )
+            }
+        }
+
         val verified = mutableListOf<String>()
         var unknown = false
-        instantiableCandidates.forEach { candidate ->
+        loadVerifiedCandidates.forEach { candidate ->
             when (inheritsBasePlugin(entryMetadata, candidate, allEvidence, mutableSetOf(), 0)) {
                 InheritanceResult.YES -> verified += candidate.fullName
                 InheritanceResult.UNKNOWN -> unknown = true
@@ -295,9 +324,31 @@ internal object AumodBepInExEntrypointAnalyzer {
             )
         }
         val all = listOf(entry) + managedLibraries
+        val loadVerifiedCandidates = mutableListOf<AssemblyTypeDefinitionEvidence>()
+        var loadUnknown = false
+        instantiableCandidates.forEach { candidate ->
+            when (findConcreteLoadImplementation(entry, candidate, all, mutableSetOf(), 0)) {
+                PluginLoadResult.FOUND -> loadVerifiedCandidates += candidate
+                PluginLoadResult.UNKNOWN -> loadUnknown = true
+                PluginLoadResult.MISSING -> Unit
+            }
+        }
+        if (loadVerifiedCandidates.isEmpty()) {
+            return if (loadUnknown) {
+                report(
+                    AumodEntrypointStatus.PLUGIN_LOAD_OVERRIDE_UNKNOWN,
+                    "BasePlugin.Load()に対応する実装を解決できませんでした。"
+                )
+            } else {
+                report(
+                    AumodEntrypointStatus.PLUGIN_LOAD_OVERRIDE_MISSING,
+                    "BepInEx BasePlugin.Load()を実装するpublic instance virtual overrideがありません。"
+                )
+            }
+        }
         val verified = mutableListOf<String>()
         var unknown = false
-        instantiableCandidates.forEach { candidate ->
+        loadVerifiedCandidates.forEach { candidate ->
             when (inheritsBasePlugin(entry, candidate, all, mutableSetOf(), 0)) {
                 InheritanceResult.YES -> verified += candidate.fullName
                 InheritanceResult.UNKNOWN -> unknown = true
@@ -349,6 +400,60 @@ internal object AumodBepInExEntrypointAnalyzer {
                 !method.isStatic &&
                 method.normalizedSignature?.substringAfter(";parameters=", missingDelimiterValue = "") == "]"
         }
+
+    /**
+     * BepInEx.Unity.IL2CPP.BasePlugin declares public abstract void Load().
+     * A concrete plugin must provide a public instance virtual override (not new-slot)
+     * somewhere between the plugin type and BasePlugin. Intermediate base types may be
+     * supplied by managed-library assemblies in this AUMOD package.
+     */
+    private fun findConcreteLoadImplementation(
+        currentAssembly: ManagedAssemblyMetadataEvidence,
+        currentType: AssemblyTypeDefinitionEvidence,
+        assemblies: List<ManagedAssemblyMetadataEvidence>,
+        visited: MutableSet<String>,
+        depth: Int
+    ): PluginLoadResult {
+        if (depth > 32) return PluginLoadResult.UNKNOWN
+        val identity = (currentAssembly.assemblyName.orEmpty() + "!" + currentType.fullName)
+            .lowercase(Locale.ROOT)
+        if (!visited.add(identity)) return PluginLoadResult.UNKNOWN
+
+        val loadMethods = currentType.methods.filter { it.name == "Load" }
+        if (loadMethods.any { method ->
+                method.normalizedSignature == BASE_PLUGIN_LOAD_SIGNATURE &&
+                    method.isPublic && !method.isStatic && !method.isAbstract &&
+                    method.isVirtual && !method.isNewSlot
+            }
+        ) return PluginLoadResult.FOUND
+        if (loadMethods.any { it.normalizedSignature == null }) return PluginLoadResult.UNKNOWN
+
+        val baseName = currentType.baseTypeFullName ?: return if (currentType.baseTypeIsUnknown) {
+            PluginLoadResult.UNKNOWN
+        } else {
+            PluginLoadResult.MISSING
+        }
+        val baseAssembly = currentType.baseTypeAssemblyName
+        if (baseName == BASE_PLUGIN_TYPE &&
+            baseAssembly.equals(BASE_PLUGIN_ASSEMBLY, ignoreCase = true)
+        ) return PluginLoadResult.MISSING
+        if (baseName == "System.Object" || baseName == "System.ValueType" || baseName == "System.Enum") {
+            return PluginLoadResult.MISSING
+        }
+
+        val owner = if (baseAssembly.isNullOrBlank() ||
+            baseAssembly.equals(currentAssembly.assemblyName, ignoreCase = true)
+        ) {
+            currentAssembly
+        } else {
+            assemblies.singleOrNull {
+                it.assemblyName.equals(baseAssembly, ignoreCase = true)
+            } ?: return PluginLoadResult.UNKNOWN
+        }
+        val parent = owner.typeDefinitions.singleOrNull { it.fullName == baseName }
+            ?: return PluginLoadResult.UNKNOWN
+        return findConcreteLoadImplementation(owner, parent, assemblies, visited, depth + 1)
+    }
 
     private fun inheritsBasePlugin(
         currentAssembly: ManagedAssemblyMetadataEvidence,
