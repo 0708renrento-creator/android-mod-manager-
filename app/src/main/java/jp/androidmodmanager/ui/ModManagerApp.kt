@@ -48,6 +48,8 @@ import jp.androidmodmanager.data.GameInstallStatus
 import jp.androidmodmanager.data.ModLauncherStatus
 import jp.androidmodmanager.data.GameIntegration
 import jp.androidmodmanager.data.FusionCoreIntegration
+import jp.androidmodmanager.data.FusionCoreRuntimeHost
+import jp.androidmodmanager.data.FusionCoreRuntimeLaunchResult
 import jp.androidmodmanager.data.FusionCoreDeploymentAnalyzer
 import jp.androidmodmanager.data.FusionCoreDeploymentPreflight
 import jp.androidmodmanager.data.FusionCoreInstalledPlugin
@@ -306,6 +308,31 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
             scope.launch { snackbar.showSnackbar("FusionCoreを開きました。Among Usを選択して起動してください。") }
         }
     }
+    val launchEmbeddedRuntime: () -> Unit = {
+        val runtimeHost = FusionCoreRuntimeHost(context)
+        scope.launch {
+            when (runtimeHost.launchAmongUs()) {
+                FusionCoreRuntimeLaunchResult.STARTED ->
+                    snackbar.showSnackbar("内蔵FusionCoreランタイムの起動処理を開始しました。ゲーム内MODロードは実機確認が必要です。")
+                FusionCoreRuntimeLaunchResult.GAME_NOT_INSTALLED ->
+                    snackbar.showSnackbar("Android版Among Usがインストールされていません。")
+                FusionCoreRuntimeLaunchResult.DEVICE_ABI_UNSUPPORTED ->
+                    snackbar.showSnackbar("この端末は内蔵ランタイムが必要とするarm64-v8aに対応していません。")
+                FusionCoreRuntimeLaunchResult.GAME_ABI_NOT_SUPPORTED ->
+                    snackbar.showSnackbar("Among Us APKにarm64-v8a版libil2cpp.soがありません。")
+                FusionCoreRuntimeLaunchResult.GAME_ABI_SCAN_UNKNOWN ->
+                    snackbar.showSnackbar("Among Us APKのABIを完全に確認できないため、起動を保留しました。")
+                FusionCoreRuntimeLaunchResult.STORAGE_PERMISSION_REQUIRED -> {
+                    snackbar.showSnackbar("内蔵ランタイムにはFusionCore共有フォルダーへのストレージアクセス許可が必要です。")
+                    if (!runtimeHost.openStoragePermissionSettings()) {
+                        snackbar.showSnackbar("ストレージ権限の設定画面を開けませんでした。Androidのアプリ設定から許可してください。")
+                    }
+                }
+                FusionCoreRuntimeLaunchResult.LAUNCH_FAILED ->
+                    snackbar.showSnackbar("内蔵ランタイムを起動できませんでした。ログと必要な権限を確認してください。")
+            }
+        }
+    }
     val launchGame = {
         if (!GameIntegration(context).launchInstalledGame()) {
             scope.launch { snackbar.showSnackbar("通常版Among Usを起動できませんでした。インストール状態を再確認してください。") }
@@ -405,6 +432,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                         fusionLaunchPreflightLoading = fusionLaunchPreflightLoading,
                         onCheckFusionCoreLaunch = refreshFusionCoreLaunchPreflight,
                         onLaunchFusionCore = launchFusionCore,
+                        onLaunchEmbeddedRuntime = launchEmbeddedRuntime,
                         onChooseFusionCoreFolder = chooseFusionCoreFolder
                     )
                     Page.FILES -> FilesPage(
@@ -760,6 +788,7 @@ private fun HomePage(
     fusionLaunchPreflightLoading: Boolean,
     onCheckFusionCoreLaunch: () -> Unit,
     onLaunchFusionCore: () -> Unit,
+    onLaunchEmbeddedRuntime: () -> Unit,
     onChooseFusionCoreFolder: () -> Unit,
     onOpenFiles: () -> Unit,
     onImport: () -> Unit,
@@ -801,6 +830,7 @@ private fun HomePage(
                 preflight = fusionLaunchPreflight,
                 preflightLoading = fusionLaunchPreflightLoading,
                 onLaunch = onLaunchFusionCore,
+                onLaunchEmbeddedRuntime = onLaunchEmbeddedRuntime,
                 onChooseFolder = onChooseFusionCoreFolder,
                 onCheckLaunch = onCheckFusionCoreLaunch
             )
@@ -811,7 +841,7 @@ private fun HomePage(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF7DD6C1))
                         Spacer(Modifier.width(8.dp))
-                        Text("実装済み機能 · Phase 1〜28", fontWeight = FontWeight.Bold)
+                        Text("実装済み機能 · Phase 1〜30", fontWeight = FontWeight.Bold)
                     }
                     FeatureLine("ファイル選択・複数取り込み・書き出し")
                     FeatureLine("SHA-256による重複チェック")
@@ -828,6 +858,8 @@ private fun HomePage(
                     FeatureLine("プロファイル内・導入済みMOD間の競合・重複検出")
                     FeatureLine("複数MODの同時導入・共存チェック")
                     FeatureLine("FusionCoreの起動ログ・プラグイン読み込み診断")
+                    FeatureLine("FusionCore由来のARM64 Native / CoreCLR資産をアプリ内にビルド統合")
+                    FeatureLine("内蔵ランタイム起動ゲート・ストレージ権限チェック")
                     FeatureLine("DLL内部の.NETターゲット・BepInEx参照文字列の静的検出")
                     FeatureLine("SNRのStarlight公式経路とFusionCore直接起動の未検証表示")
                     FeatureLine("Roomデータベースの段階的な移行（既存データ保持）")
@@ -923,6 +955,7 @@ private fun FusionCoreStatusCard(
     preflight: FusionCoreLaunchPreflightReport?,
     preflightLoading: Boolean,
     onLaunch: () -> Unit,
+    onLaunchEmbeddedRuntime: () -> Unit,
     onChooseFolder: () -> Unit,
     onCheckLaunch: () -> Unit
 ) {
@@ -953,11 +986,14 @@ private fun FusionCoreStatusCard(
                 color = if (status.storageRootConfigured) Color(0xFF7DD6C1) else Color(0xFFFFD58A),
                 style = MaterialTheme.typography.bodySmall
             )
-            Button(onClick = onLaunch, modifier = Modifier.fillMaxWidth()) {
-                Text(if (status.installed) "FusionCoreのゲーム選択画面を開く" else "FusionCore公式配布ページ")
+            Button(onClick = onLaunchEmbeddedRuntime, modifier = Modifier.fillMaxWidth()) {
+                Text("内蔵ランタイムでAmong Usを起動")
+            }
+            OutlinedButton(onClick = onLaunch, modifier = Modifier.fillMaxWidth()) {
+                Text(if (status.installed) "外部FusionCoreのゲーム選択画面を開く" else "外部FusionCore公式配布ページ")
             }
             OutlinedButton(onClick = onCheckLaunch, enabled = !preflightLoading, modifier = Modifier.fillMaxWidth()) {
-                Text(if (preflightLoading) "起動条件を確認中..." else "Among Usの起動条件をチェック")
+                Text(if (preflightLoading) "起動条件を確認中..." else "外部FusionCoreの起動条件をチェック")
             }
             OutlinedButton(onClick = onChooseFolder, modifier = Modifier.fillMaxWidth()) {
                 Text("FusionCoreフォルダーを指定")
@@ -976,7 +1012,7 @@ private fun FusionCoreStatusCard(
                 report.warnings.forEach { Text("注意：" + it, color = Color(0xFFFFD58A), style = MaterialTheme.typography.labelSmall) }
             }
             Text(
-                "この操作で開くのはFusionCoreの公開ゲーム選択画面です。開いたあとAmong Usを選択してください。このアプリは非公開Activityを直接起動したり、別プロセスへDLLを注入したりしません。DLLは起動時に実行されるため、信頼できるAndroid対応MODだけを使用してください。",
+                "内蔵経路は固定リビジョンのFusionCore由来ランタイムを分離プロセスで起動します。初回はAndroidの全ファイルアクセス許可が必要です。外部FusionCoreのボタンは従来どおり公開ゲーム選択画面を開きます。いずれもゲーム内MODロードは実機ログで確認してください。",
                 color = muted,
                 style = MaterialTheme.typography.labelSmall
             )
@@ -1865,14 +1901,14 @@ private fun SettingsPage(fileCount: Int) {
         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Among Us MOD Manager")
-                Text("Version 0.29.1 · Phase 29.1", color = muted)
+                Text("Version 0.30.0 · Phase 30", color = muted)
                 Text("保存ファイル：" + fileCount + "件", color = muted)
                 HorizontalDivider(color = Color(0xFF2B3852))
                 Text("保存先：このアプリ専用の内部ストレージ", color = muted, style = MaterialTheme.typography.bodySmall)
                 Text("ファイルの取り込みと書き出しにはAndroid標準のファイル選択機能を使います。", color = muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Text("プロファイル・バックアップ、GitHubリリース管理、依存関係診断、Starlight公開カタログ連携、FusionCoreへのDLL / ZIP導入、導入済みMOD一覧、SHA-256検証付き削除に対応しました。MODの動作確認は実機と対象ゲーム版で行ってください。", color = muted)
+        Text("プロファイル・バックアップ、GitHubリリース管理、依存関係診断、Starlight公開カタログ連携、FusionCoreへのDLL / ZIP導入、内蔵ランタイムのビルド統合に対応しました。内蔵ランタイムとMODの実機動作はまだ未確認です。", color = muted)
     }
 }
 
