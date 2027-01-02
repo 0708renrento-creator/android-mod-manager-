@@ -457,15 +457,27 @@ class FusionCoreIntegration(private val context: Context) {
             crashLogName = selectedCrash?.name,
             crashLogText = crashText
         )
+        val rawEvents = RuntimeEvidence.read(context)
+        val parsedEvents = FusionCoreRuntimeEventParser.parse(rawEvents)
         val evidence = FusionCoreRuntimeLaunchEvidenceAnalyzer.analyze(
-            rawEvents = RuntimeEvidence.read(context),
+            rawEvents = rawEvents,
             logLastModifiedMs = selectedLog?.lastModified()?.takeIf { it > 0L },
             chainloaderComplete = report.startupComplete
         )
+        val currentSessionEvents = evidence.sessionId?.let { sessionId ->
+            parsedEvents.filter { it.sessionId == sessionId }.takeLast(MAX_RUNTIME_EVENT_EXCERPT)
+        }.orEmpty()
         val evidenceDetail = buildString {
             append("内蔵ランタイム段階：").append(evidence.message)
             evidence.gameActivityClass?.let { append("\nゲームActivity：").append(it) }
             if (evidence.eventCount > 0) append("\n記録イベント数：").append(evidence.eventCount)
+            if (currentSessionEvents.isNotEmpty()) {
+                append("\n起動イベント時系列（最新").append(currentSessionEvents.size).append("件）：")
+                currentSessionEvents.forEach { event ->
+                    append("\n").append(event.type)
+                    if (event.detail.isNotBlank()) append(" — ").append(event.detail)
+                }
+            }
         }
         report.copy(details = report.details + "\n" + evidenceDetail)
     }
@@ -1680,7 +1692,8 @@ class FusionCoreIntegration(private val context: Context) {
         private const val MAX_PLUGIN_BYTES = 128L * 1024L * 1024L
         private const val MAX_PACKAGE_ARCHIVE_BYTES = 512L * 1024L * 1024L
         private const val MAX_RUNTIME_LOG_BYTES = 2 * 1024 * 1024
-        private const val MAX_RUNTIME_LOG_CANDIDATES = 128
+        private const val MAX_RUNTIME_EVENT_EXCERPT = 30
+    private const val MAX_RUNTIME_LOG_CANDIDATES = 128
         private const val MAX_PLUGIN_TREE_SCAN_NODES = 8_000
         private const val MAX_PLUGIN_TREE_SCAN_DEPTH = 16
         private const val MAX_PLUGIN_ROOTS = 2_000
