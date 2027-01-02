@@ -6,7 +6,8 @@ data class FusionCoreAssemblyIdentity(
     val name: String,
     val version: String,
     val relativePath: String,
-    val isPlugin: Boolean
+    val isPlugin: Boolean,
+    val typeDefinitions: List<AssemblyTypeDefinitionEvidence> = emptyList()
 )
 
 data class FusionCorePluginAssembly(
@@ -15,7 +16,10 @@ data class FusionCorePluginAssembly(
     val assemblyName: String?,
     val assemblyVersion: String?,
     val references: List<AssemblyReferenceEvidence>,
-    val metadataParsed: Boolean
+    val metadataParsed: Boolean,
+    val typeReferences: List<AssemblyTypeReferenceEvidence> = emptyList(),
+    val memberReferences: List<AssemblyMemberReferenceEvidence> = emptyList(),
+    val typeDefinitions: List<AssemblyTypeDefinitionEvidence> = emptyList()
 )
 
 enum class AssemblyDependencyFindingType {
@@ -23,6 +27,21 @@ enum class AssemblyDependencyFindingType {
     VERSION_MISMATCH,
     DUPLICATE_ASSEMBLY_IDENTITY
 }
+
+enum class FusionCoreApiFindingType {
+    TYPE_NOT_FOUND_IN_SCANNED_ASSEMBLY,
+    METHOD_NOT_FOUND_ON_DECLARING_TYPE,
+    FIELD_NOT_FOUND_ON_DECLARING_TYPE
+}
+
+data class FusionCoreApiFinding(
+    val pluginFile: String,
+    val assemblyName: String,
+    val declaringType: String,
+    val memberName: String?,
+    val type: FusionCoreApiFindingType,
+    val note: String
+)
 
 data class FusionCoreAssemblyDependencyFinding(
     val pluginFile: String,
@@ -42,6 +61,7 @@ data class FusionCoreAssemblyCompatibilityReport(
     val pluginAssembliesParsed: Int,
     val referencesChecked: Int,
     val findings: List<FusionCoreAssemblyDependencyFinding>,
+    val apiFindings: List<FusionCoreApiFinding> = emptyList(),
     val uninspectedFiles: List<String>,
     val searchedFolders: List<String>,
     val scanTruncated: Boolean,
@@ -120,6 +140,103 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
             }
         }
 
+        data class AvailableType(
+            val assemblyName: String,
+            val type: AssemblyTypeDefinitionEvidence,
+            val relativePath: String
+        )
+
+        val availableTypes = buildList {
+            runtimeAssemblies.forEach { assembly ->
+                assembly.typeDefinitions.forEach { type ->
+                    add(AvailableType(assembly.name, type, assembly.relativePath))
+                }
+            }
+            pluginAssemblies.forEach { assembly ->
+                val assemblyName = assembly.assemblyName ?: return@forEach
+                assembly.typeDefinitions.forEach { type ->
+                    add(AvailableType(assemblyName, type, assembly.relativePath))
+                }
+            }
+        }
+        val typeGroups = availableTypes.groupBy {
+            normalize(it.assemblyName) + "|" + normalize(it.type.fullName)
+        }
+        val scannedAssemblyNames = allAvailable.map { normalize(it.name) }.toSet()
+        val apiFindings = mutableListOf<FusionCoreApiFinding>()
+
+        pluginAssemblies.filter { it.metadataParsed }.forEach { plugin ->
+            plugin.typeReferences.forEach typeLoop@{ reference ->
+                val targetAssembly = reference.assemblyName ?: return@typeLoop
+                if (isFrameworkReference(targetAssembly)) return@typeLoop
+                if (normalize(targetAssembly) !in scannedAssemblyNames) return@typeLoop
+                val key = normalize(targetAssembly) + "|" + normalize(reference.fullName)
+                val matchingTypes = typeGroups[key].orEmpty()
+                val inspectedTarget = allAvailable.any { available ->
+                    normalize(available.name) == normalize(targetAssembly) &&
+                        if (available.isPlugin) {
+                            pluginAssemblies.firstOrNull { it.relativePath == available.relativePath }
+                                ?.typeDefinitions?.isNotEmpty() == true
+                        } else {
+                            runtimeAssemblies.firstOrNull { it.relativePath == available.relativePath }
+                                ?.typeDefinitions?.isNotEmpty() == true
+                        }
+                }
+                if (matchingTypes.isEmpty() && inspectedTarget) {
+                    apiFindings += FusionCoreApiFinding(
+                        pluginFile = plugin.relativePath,
+                        assemblyName = targetAssembly,
+                        declaringType = reference.fullName,
+                        memberName = null,
+                        type = FusionCoreApiFindingType.TYPE_NOT_FOUND_IN_SCANNED_ASSEMBLY,
+                        note = "同名Assemblyは確認できましたが、解析できたTypeDef一覧にこの型がありません。型転送・ネスト型・未走査領域は未対応のため、存在しないと断定せず要確認として扱います。"
+                    )
+                }
+            }
+
+            plugin.memberReferences.forEach memberLoop@{ member ->
+                val targetAssembly = member.assemblyName ?: return@memberLoop
+                if (isFrameworkReference(targetAssembly)) return@memberLoop
+                if (normalize(targetAssembly) !in scannedAssemblyNames) return@memberLoop
+                val key = normalize(targetAssembly) + "|" + normalize(member.declaringType)
+                val matchingTypes = typeGroups[key].orEmpty()
+                if (matchingTypes.isEmpty()) return@memberLoop
+
+                val memberExists = matchingTypes.any { available ->
+                    when (member.kind) {
+                        AssemblyMemberKind.METHOD -> member.memberName in available.type.methodNames
+                        AssemblyMemberKind.FIELD -> member.memberName in available.type.fieldNames
+                    }
+                }
+                if (!memberExists) {
+                    val typeWasParsed = matchingTypes.isNotEmpty()
+                    if (typeWasParsed) {
+                        apiFindings += FusionCoreApiFinding(
+                            pluginFile = plugin.relativePath,
+                            assemblyName = targetAssembly,
+                            declaringType = member.declaringType,
+                            memberName = member.memberName,
+                            type = when (member.kind) {
+                                AssemblyMemberKind.METHOD -> FusionCoreApiFindingType.METHOD_NOT_FOUND_ON_DECLARING_TYPE
+                                AssemblyMemberKind.FIELD -> FusionCoreApiFindingType.FIELD_NOT_FOUND_ON_DECLARING_TYPE
+                            },
+                            note = "参照先の型は見つかりましたが、同じ型に同名メンバーが定義されていません。継承メンバー・インターフェース実装・拡張メソッド・オーバーロードのシグネチャ照合は未対応です。実行不能の確定ではなくAPI不一致候補です。"
+                        )
+                    }
+                }
+            }
+        }
+
+        val distinctApiFindings = apiFindings.distinctBy {
+            listOf(
+                it.pluginFile,
+                normalize(it.assemblyName),
+                normalize(it.declaringType),
+                it.memberName.orEmpty(),
+                it.type.name
+            ).joinToString("|")
+        }.take(MAX_API_FINDINGS)
+
         val distinctFindings = findings.distinctBy {
             listOf(
                 it.pluginFile,
@@ -142,15 +259,19 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
         val duplicates = distinctFindings.count {
             it.type == AssemblyDependencyFindingType.DUPLICATE_ASSEMBLY_IDENTITY
         }
+        val missingTypes = distinctApiFindings.count {
+            it.type == FusionCoreApiFindingType.TYPE_NOT_FOUND_IN_SCANNED_ASSEMBLY
+        }
+        val missingMembers = distinctApiFindings.size - missingTypes
 
         val status = when {
             runtimeDllsSeen == 0 && pluginDllsSeen == 0 ->
                 "FusionCoreのDLLを確認できませんでした"
             parsedPlugins == 0 ->
                 "MOD DLLのAssemblyメタデータを読み取れませんでした"
-            distinctFindings.isEmpty() && unparsedPlugins == 0 && !scanTruncated ->
-                "読み取れた依存参照に不一致は見つかりませんでした"
-            else -> "依存DLLの未検出・バージョン差・重複候補があります"
+            distinctFindings.isEmpty() && distinctApiFindings.isEmpty() && unparsedPlugins == 0 && !scanTruncated ->
+                "読み取れた依存参照・API参照に不一致は見つかりませんでした"
+            else -> "依存DLLまたはAPI参照に確認候補があります"
         }
 
         val details = buildString {
@@ -168,6 +289,8 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
             if (missing > 0) append(" 未検出候補 ").append(missing).append("件。")
             if (versionMismatches > 0) append(" バージョン差 ").append(versionMismatches).append("件。")
             if (duplicates > 0) append(" 同名・複数版 ").append(duplicates).append("件。")
+            if (missingTypes > 0) append(" 型が見つからない候補 ").append(missingTypes).append("件。")
+            if (missingMembers > 0) append(" メソッド・フィールドが見つからない候補 ").append(missingMembers).append("件。")
             if (unparsedPlugins > 0) append(" メタデータ未解析のMOD DLL ").append(unparsedPlugins).append("件。")
             if (uninspectedFiles.isNotEmpty()) append(" 読み取り不能・範囲外ファイル ").append(uninspectedFiles.size).append("件。")
             if (scanTruncated) append(" 安全上限により走査を一部省略しました。")
@@ -183,6 +306,7 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
             pluginAssembliesParsed = parsedPlugins,
             referencesChecked = referencesChecked,
             findings = distinctFindings,
+            apiFindings = distinctApiFindings,
             uninspectedFiles = uninspectedFiles.distinct().take(MAX_UNINSPECTED_FILES),
             searchedFolders = searchedFolders.distinct().take(MAX_SEARCHED_FOLDERS),
             scanTruncated = scanTruncated,
@@ -205,6 +329,7 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
         value.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
 
     private const val MAX_FINDINGS = 2_000
+    private const val MAX_API_FINDINGS = 2_000
     private const val MAX_UNINSPECTED_FILES = 100
     private const val MAX_SEARCHED_FOLDERS = 12
 }
