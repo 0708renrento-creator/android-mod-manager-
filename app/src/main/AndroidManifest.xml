@@ -4,6 +4,7 @@
     <queries>
         <package android:name="com.innersloth.spacemafia" />
         <package android:name="dev.allofus.starlight" />
+        <package android:name="dev.allofus.fusioncore" />
     </queries>
     <application
         android:allowBackup="false"

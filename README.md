@@ -138,3 +138,18 @@ The app can identify the package layout and useful porting clues, but it cannot 
 The SNR repository has actual Android-only source and assets: touch/right-stick handling, Android Unity/Java bridge code, Android-specific AssetBundles, and Android-sensitive Harmony initialization. Its main plugin project targets .NET 6 and consumes game/BepInEx references through external `$(AmongUs)` / `$(Build)` folders. The Windows-only SNRLauncher is a separate Tauri/Rust desktop installer and is not an Android launcher. A Windows release DLL cannot be made into an Android MOD by renaming it or changing its PE architecture field; the source must be built against the matching Android Among Us IL2CPP/BepInEx references, with Android platform code/assets intact.
 
 For SNR itself, an official Android-compatible release is already distributed through Starlight Explore. The app's guide button opens the official installation instructions. For other PC MODs, the source analyzer identifies porting work but does not claim that arbitrary code can be automatically converted, and it does not bypass Starlight's public approval process.
+
+
+### Phase 14 — FusionCore Android plugin deployment
+- Detect the installed FusionCore launcher separately from Starlight and provide a launcher / official releases handoff.
+- Let the user select the shared-storage `FusionCore` directory with Android's Storage Access Framework and persist only that folder permission.
+- Copy a separately imported and inspected managed .NET `.dll` into FusionCore's documented `FusionCore/com.innersloth.spacemafia/BepInEx/plugins` layout.
+- Create only the expected game / BepInEx / plugins subdirectories under the user-selected FusionCore root; never request broad all-files access.
+- Verify the imported source size and SHA-256, reject non-managed DLLs and files larger than 128 MiB, and verify the destination SHA-256 after writing.
+- Never silently overwrite a different DLL with the same name. An identical file is recognized as already installed.
+- Require explicit user confirmation before copying a DLL because it will execute inside the game when loaded by FusionCore.
+- Keep Starlight and FusionCore as distinct launch paths. Starlight-managed catalogue installs are not copied into FusionCore.
+- No Room schema migration; existing imports, analyses, profiles, backups, and GitHub configuration remain intact.
+
+### Phase 14 compatibility and runtime limitations
+A CLR / managed PE header does not prove Android compatibility. A plugin must be built for Android Among Us, the installed game version, FusionCore's BepInEx Fusion fork, and its current .NET / MonoMod stack. The manager does not convert Windows plugins, compile arbitrary C# source, bypass launcher approval, modify the game APK, or guarantee that a copied plugin launches. FusionCore's upstream status and device-specific crash reports must be reviewed before relying on a third-party plugin. Physical-device testing is required before a build can be called runtime-verified.

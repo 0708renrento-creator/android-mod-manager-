@@ -42,6 +42,8 @@ import jp.androidmodmanager.data.DependencyGraphStatus
 import jp.androidmodmanager.data.GameInstallStatus
 import jp.androidmodmanager.data.ModLauncherStatus
 import jp.androidmodmanager.data.GameIntegration
+import jp.androidmodmanager.data.FusionCoreIntegration
+import jp.androidmodmanager.data.FusionCoreStatus
 import jp.androidmodmanager.data.ImportedFile
 import jp.androidmodmanager.data.ModMetadata
 import jp.androidmodmanager.data.ModProfile
@@ -86,6 +88,8 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
     var analyzingFileId by remember { mutableStateOf<String?>(null) }
     var gameStatus by remember { mutableStateOf(GameIntegration(context).checkInstalled()) }
     var starlightStatus by remember { mutableStateOf(GameIntegration(context).checkStarlightInstalled()) }
+    var fusionCoreStatus by remember { mutableStateOf(FusionCoreIntegration(context).checkStatus()) }
+    var pendingFusionInstall by remember { mutableStateOf<Pair<ImportedFile, ModMetadata>?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         if (uris.isNotEmpty()) scope.launch {
@@ -150,7 +154,31 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
         }
     }
 
+    val fusionCoreFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                FusionCoreIntegration(context).saveStorageRoot(uri)
+                fusionCoreStatus = FusionCoreIntegration(context).checkStatus()
+                scope.launch { snackbar.showSnackbar("FusionCoreの保存先を設定しました。") }
+            } catch (error: Exception) {
+                scope.launch {
+                    snackbar.showSnackbar("保存先を設定できませんでした：" + (error.message ?: "不明なエラー"))
+                }
+            }
+        }
+    }
+
     val launchPicker = { picker.launch(arrayOf("*/*")) }
+    val chooseFusionCoreFolder = { fusionCoreFolderPicker.launch(null) }
+    val launchFusionCore: () -> Unit = {
+        val integration = FusionCoreIntegration(context)
+        val opened = if (fusionCoreStatus.installed) integration.launch() else integration.openReleasesPage()
+        if (!opened) {
+            scope.launch { snackbar.showSnackbar("FusionCoreを開けませんでした。公式配布ページを確認してください。") }
+        } else if (fusionCoreStatus.installed) {
+            scope.launch { snackbar.showSnackbar("FusionCoreを開きました。Among Usを選択して起動してください。") }
+        }
+    }
     val launchGame = {
         if (!GameIntegration(context).launchInstalledGame()) {
             scope.launch { snackbar.showSnackbar("通常版Among Usを起動できませんでした。インストール状態を再確認してください。") }
@@ -240,10 +268,14 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                             val integration = GameIntegration(context)
                             gameStatus = integration.checkInstalled()
                             starlightStatus = integration.checkStarlightInstalled()
+                            fusionCoreStatus = FusionCoreIntegration(context).checkStatus()
                         },
                         onLaunchGame = launchGame,
                         onLaunchStarlight = launchStarlight,
-                        onOpenSnrGuide = { GameIntegration(context).openSnrAndroidGuide() }
+                        onOpenSnrGuide = { GameIntegration(context).openSnrAndroidGuide() },
+                        fusionCoreStatus = fusionCoreStatus,
+                        onLaunchFusionCore = launchFusionCore,
+                        onChooseFusionCoreFolder = chooseFusionCoreFolder
                     )
                     Page.FILES -> FilesPage(
                         files = files,
@@ -261,6 +293,20 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                                     snackbar.showSnackbar("ZIPを展開しました：" + folder.name)
                                 } catch (error: Exception) {
                                     snackbar.showSnackbar("展開できませんでした：" + (error.message ?: "不明なエラー"))
+                                }
+                            }
+                        },
+                        onInstallToFusionCore = { file ->
+                            scope.launch {
+                                try {
+                                    val metadata = repository.analyzeFile(file.id)
+                                    if (metadata.managedAssembly == true) {
+                                        pendingFusionInstall = file to metadata
+                                    } else {
+                                        snackbar.showSnackbar("管理対象.NET DLLと確認できませんでした。FusionCoreには導入しません。")
+                                    }
+                                } catch (error: Exception) {
+                                    snackbar.showSnackbar("DLL解析に失敗しました：" + (error.message ?: "不明なエラー"))
                                 }
                             }
                         }
@@ -376,6 +422,35 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
             }
         }
 
+        pendingFusionInstall?.let { (targetFile, targetMetadata) ->
+            AlertDialog(
+                onDismissRequest = { pendingFusionInstall = null },
+                title = { Text("FusionCoreへMODを導入しますか？") },
+                text = {
+                    Text(
+                        "「" + targetFile.displayName + "」をAmong Us Android用のFusionCore/BepInEx/pluginsへコピーします。DLLはゲーム起動時にコードとして実行されます。信頼できる作者から入手したAndroid対応MODだけを導入してください。.NET DLLと判定できても、FusionCoreの.NET 10/BepInEx Fusionや現在のゲーム版との互換性は保証されません。"
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        pendingFusionInstall = null
+                        scope.launch {
+                            try {
+                                val result = FusionCoreIntegration(context)
+                                    .installManagedPlugin(targetFile, targetMetadata)
+                                snackbar.showSnackbar(result)
+                            } catch (error: Exception) {
+                                snackbar.showSnackbar("FusionCoreへの導入に失敗しました：" + (error.message ?: "不明なエラー"))
+                            }
+                        }
+                    }) { Text("導入する") }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { pendingFusionInstall = null }) { Text("キャンセル") }
+                }
+            )
+        }
+
         pendingDelete?.let { target ->
             AlertDialog(
                 onDismissRequest = { pendingDelete = null },
@@ -407,6 +482,9 @@ private fun HomePage(
     files: List<ImportedFile>,
     gameStatus: GameInstallStatus,
     starlightStatus: ModLauncherStatus,
+    fusionCoreStatus: FusionCoreStatus,
+    onLaunchFusionCore: () -> Unit,
+    onChooseFusionCoreFolder: () -> Unit,
     onOpenFiles: () -> Unit,
     onImport: () -> Unit,
     onRefreshGame: () -> Unit,
@@ -441,20 +519,22 @@ private fun HomePage(
         }
         item { GameStatusCard(gameStatus, onRefreshGame, onLaunchGame) }
         item { StarlightStatusCard(starlightStatus, onLaunchStarlight, onOpenSnrGuide) }
+        item { FusionCoreStatusCard(fusionCoreStatus, onLaunchFusionCore, onChooseFusionCoreFolder) }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF7DD6C1))
                         Spacer(Modifier.width(8.dp))
-                        Text("実装済み機能 · Phase 1〜13", fontWeight = FontWeight.Bold)
+                        Text("実装済み機能 · Phase 1〜14", fontWeight = FontWeight.Bold)
                     }
                     FeatureLine("ファイル選択・複数取り込み・書き出し")
                     FeatureLine("SHA-256による重複チェック")
                     FeatureLine("ZIPの安全な展開")
                     FeatureLine("APK / DLL / JSON / XMLの分類と解析")
                     FeatureLine("ファイル一覧・検索・削除")
-                    FeatureLine("Among UsとStarlightのインストール検出・個別起動")
+                    FeatureLine("Among Us・Starlight・FusionCoreのインストール検出と起動")
+                    FeatureLine("FusionCoreの保存先選択・managed DLL導入・SHA-256検証")
                     FeatureLine("MODファイルのプラットフォーム注意表示")
                     FeatureLine("依存MOD・ローダー・ゲーム版の静的診断")
                     FeatureLine("端末内の不足依存・連鎖依存を検出")
@@ -469,7 +549,7 @@ private fun HomePage(
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF302B20)), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("MODを実際に起動するための注意", fontWeight = FontWeight.Bold, color = Color(0xFFFFD58A))
-                    Text("このアプリのプロファイルは整理用で、ゲームへMODを適用しません。Android対応・利用承認済みMODはStarlight側で選択して起動してください。本アプリから任意ファイルをStarlightへ自動転送する公開連携手段は確認できていないため、ファイルの取り込みだけでゲームに適用されるわけではありません。", color = Color(0xFFE6D8BC), style = MaterialTheme.typography.bodySmall)
+                    Text("アプリ内プロファイルは整理用です。Starlightでは公開カタログの対応MODを選択して起動します。独自Android MODは、FusionCore対応のmanaged DLLに限り、保存先を指定してBepInEx/pluginsへコピーできます。DLLの導入はゲーム内でコードを実行するため、信頼できる作者のMODだけを使用してください。", color = Color(0xFFE6D8BC), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -549,6 +629,47 @@ private fun StarlightStatusCard(
 }
 
 @Composable
+private fun FusionCoreStatusCard(
+    status: FusionCoreStatus,
+    onLaunch: () -> Unit,
+    onChooseFolder: () -> Unit
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("FusionCore連携 · 独自Android MOD", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (status.installed) "Android IL2CPPランチャーを検出しました" else "FusionCoreは未インストールです",
+                        color = if (status.installed) Color(0xFF7DD6C1) else muted
+                    )
+                }
+                Icon(Icons.Default.Extension, contentDescription = null, tint = accent)
+            }
+            if (status.installed) {
+                Text("インストール済みバージョン：" + (status.versionName ?: "不明"), color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(
+                if (status.storageRootConfigured) "保存先：FusionCoreフォルダーを設定済み" else "保存先：未設定",
+                color = if (status.storageRootConfigured) Color(0xFF7DD6C1) else Color(0xFFFFD58A),
+                style = MaterialTheme.typography.bodySmall
+            )
+            Button(onClick = onLaunch, modifier = Modifier.fillMaxWidth()) {
+                Text(if (status.installed) "FusionCoreを開く" else "FusionCore公式配布ページ")
+            }
+            OutlinedButton(onClick = onChooseFolder, modifier = Modifier.fillMaxWidth()) {
+                Text("FusionCoreフォルダーを指定")
+            }
+            Text(
+                "このアプリは解析済みの.NET DLLをFusionCore/BepInEx/pluginsへコピーします。導入前にFusionCoreを一度起動してAmong Usを選び、FusionCoreフォルダーを作成してください。DLLは起動時に実行されるため、信頼できるAndroid対応MODだけを使用してください。",
+                color = muted,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+    }
+}
+
+@Composable
 private fun MetricCard(label: String, value: String, modifier: Modifier = Modifier) {
     Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -574,7 +695,8 @@ private fun FilesPage(
     onSearch: (String) -> Unit,
     onDelete: (ImportedFile) -> Unit,
     onExport: (ImportedFile) -> Unit,
-    onExtract: (ImportedFile) -> Unit
+    onExtract: (ImportedFile) -> Unit,
+    onInstallToFusionCore: (ImportedFile) -> Unit
 ) {
     val filtered = files.filter {
         it.displayName.contains(search, ignoreCase = true) || it.fileType.contains(search, ignoreCase = true)
@@ -598,7 +720,7 @@ private fun FilesPage(
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(filtered, key = { it.id }) { file ->
-                    FileCard(file, { onDelete(file) }, { onExport(file) }, { onExtract(file) })
+                    FileCard(file, { onDelete(file) }, { onExport(file) }, { onExtract(file) }, { onInstallToFusionCore(file) })
                 }
                 item { Spacer(Modifier.height(12.dp)) }
             }
@@ -607,7 +729,7 @@ private fun FilesPage(
 }
 
 @Composable
-private fun FileCard(file: ImportedFile, onDelete: () -> Unit, onExport: () -> Unit, onExtract: () -> Unit) {
+private fun FileCard(file: ImportedFile, onDelete: () -> Unit, onExport: () -> Unit, onExtract: () -> Unit, onInstallToFusionCore: () -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -645,6 +767,13 @@ private fun FileCard(file: ImportedFile, onDelete: () -> Unit, onExport: () -> U
                             Text("ZIPを展開")
                         }
                     }
+                }
+            }
+            if (file.fileType == "DLL") {
+                OutlinedButton(onClick = onInstallToFusionCore, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("FusionCoreへ導入")
                 }
             }
         }
@@ -878,7 +1007,7 @@ private fun CompatibilitySummaryCard(
 }
 
 private fun platformNotice(fileType: String): String = when (fileType) {
-    "DLL" -> "Windows / PC向けDLLです。Android版Among Usには直接適用できません。"
+    "DLL" -> "DLL形式です。managed .NETアセンブリはFusionCoreに導入できる場合がありますが、Android対応やゲーム版との互換性は別途確認が必要です。"
     "APK" -> "Androidアプリパッケージです。Among Us用MODかどうかは別途確認が必要です。"
     "ZIP" -> "圧縮ファイルです。内部の構成を解析してから対応可否を判断してください。"
     "JSON", "XML" -> "設定・マニフェスト候補です。読み取り成功はゲーム互換性を保証しません。"
@@ -1047,14 +1176,14 @@ private fun SettingsPage(fileCount: Int) {
         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Among Us MOD Manager")
-                Text("Version 0.12.0 · Phase 12", color = muted)
+                Text("Version 0.14.0 · Phase 14", color = muted)
                 Text("保存ファイル：" + fileCount + "件", color = muted)
                 HorizontalDivider(color = Color(0xFF2B3852))
                 Text("保存先：このアプリ専用の内部ストレージ", color = muted, style = MaterialTheme.typography.bodySmall)
                 Text("ファイルの取り込みと書き出しにはAndroid標準のファイル選択機能を使います。", color = muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Text("プロファイル・バックアップ、GitHubリリース管理、依存関係診断、Starlightランチャー検出に対応しました。任意の取り込みファイルをゲームへ自動適用する機能は未対応です。", color = muted)
+        Text("プロファイル・バックアップ、GitHubリリース管理、依存関係診断、Starlight公開カタログ連携、FusionCoreへのmanaged DLL配置に対応しました。MODの動作確認は実機と対象ゲーム版で行ってください。", color = muted)
     }
 }
 
