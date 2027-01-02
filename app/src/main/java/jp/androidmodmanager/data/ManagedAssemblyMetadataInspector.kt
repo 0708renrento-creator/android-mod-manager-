@@ -1,18 +1,42 @@
 package jp.androidmodmanager.data
 
-/**
- * Extracts conservative runtime clues from a bounded prefix of a managed PE.
- * This is a string-evidence scanner, not a full ECMA-335 metadata reader.
- */
-data class ManagedAssemblyMetadataEvidence(
-    val targetFrameworkMonikers: List<String>,
-    val referencedAssemblyNames: List<String>
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+
+data class AssemblyReferenceEvidence(
+    val name: String,
+    val version: String,
+    val culture: String,
+    val publicKeyOrToken: String?,
+    val flags: Long
 )
 
+data class ManagedAssemblyMetadataEvidence(
+    val targetFrameworkMonikers: List<String>,
+    val referencedAssemblyNames: List<String>,
+    val assemblyReferences: List<AssemblyReferenceEvidence> = emptyList(),
+    val assemblyName: String? = null,
+    val assemblyVersion: String? = null,
+    val metadataParsed: Boolean = false,
+    val diagnostics: List<String> = emptyList()
+)
+
+/**
+ * Reads ECMA-335 assembly metadata without loading or executing the inspected DLL.
+ *
+ * Phase 21 reads the PE section map, CLR metadata root, #~/#- tables, #Strings and
+ * #Blob heaps. Assembly references are taken from the AssemblyRef table, not inferred
+ * from arbitrary byte strings. TargetFrameworkAttribute is resolved through the
+ * CustomAttribute / MemberRef / TypeRef tables.
+ *
+ * If the file is not a complete managed PE in the bounded input window, a conservative
+ * string-only fallback is retained and explicitly marked as unverified evidence.
+ */
 object ManagedAssemblyMetadataInspector {
     private val targetFrameworkPattern = Regex(
-        """(?i)\.NET(?:CoreApp|Standard|Framework),Version=v\d+(?:\.\d+){1,3}"""
+        """(?i)^\.NET(?:CoreApp|Standard|Framework),Version=v\d+(?:\.\d+){1,3}(?:,.*)?$"""
     )
+
     private val knownAssemblyNames = listOf(
         "BepInEx.Core",
         "BepInEx.Unity.IL2CPP",
@@ -25,17 +49,563 @@ object ManagedAssemblyMetadataInspector {
         "MonoMod.Utils"
     )
 
+    private data class StreamInfo(val offset: Int, val size: Int)
+    private data class CodedIndex(val tagBits: Int, val tables: IntArray)
+    private data class Section(
+        val virtualAddress: Long,
+        val virtualSize: Long,
+        val rawPointer: Long,
+        val rawSize: Long
+    )
+
+    private val codedIndexes = mapOf(
+        "ResolutionScope" to CodedIndex(2, intArrayOf(0, 26, 35, 1)),
+        "TypeDefOrRef" to CodedIndex(2, intArrayOf(2, 1, 27)),
+        "MemberRefParent" to CodedIndex(3, intArrayOf(2, 1, 26, 6, 27)),
+        "HasConstant" to CodedIndex(2, intArrayOf(4, 8, 23)),
+        "HasCustomAttribute" to CodedIndex(
+            5,
+            intArrayOf(6, 4, 1, 2, 8, 9, 10, 0, 14, 23, 20, 17, 26, 27, 32, 35, 38, 39, 40, 42, 44, 43)
+        ),
+        "CustomAttributeType" to CodedIndex(3, intArrayOf(6, 10)),
+        "HasFieldMarshal" to CodedIndex(1, intArrayOf(4, 8)),
+        "HasDeclSecurity" to CodedIndex(2, intArrayOf(2, 6, 32)),
+        "HasSemantics" to CodedIndex(1, intArrayOf(20, 23)),
+        "MethodDefOrRef" to CodedIndex(1, intArrayOf(6, 10)),
+        "MemberForwarded" to CodedIndex(1, intArrayOf(4, 6))
+    )
+
+    // ECMA-335 tables 0..35. These schemas are needed to locate AssemblyRef in
+    // the variable-length metadata table stream.
+    private val tableSchemas: List<List<String>> = listOf(
+        listOf("u2", "str", "guid", "guid", "guid"),                         // 0 Module
+        listOf("coded:ResolutionScope", "str", "str"),                      // 1 TypeRef
+        listOf("u4", "str", "str", "coded:TypeDefOrRef", "table:4", "table:6"), // 2 TypeDef
+        listOf("table:4"),                                                    // 3 FieldPtr
+        listOf("u2", "str", "blob"),                                         // 4 Field
+        listOf("table:6"),                                                    // 5 MethodPtr
+        listOf("u4", "u2", "u2", "str", "blob", "table:8"),                   // 6 MethodDef
+        listOf("table:8"),                                                    // 7 ParamPtr
+        listOf("u2", "u2", "str"),                                           // 8 Param
+        listOf("table:2", "coded:TypeDefOrRef"),                             // 9 InterfaceImpl
+        listOf("coded:MemberRefParent", "str", "blob"),                      // 10 MemberRef
+        listOf("u2", "coded:HasConstant", "blob"),                           // 11 Constant
+        listOf("coded:HasCustomAttribute", "coded:CustomAttributeType", "blob"), // 12 CustomAttribute
+        listOf("coded:HasFieldMarshal", "blob"),                             // 13 FieldMarshal
+        listOf("u2", "coded:HasDeclSecurity", "blob"),                       // 14 DeclSecurity
+        listOf("u2", "u4", "table:2"),                                       // 15 ClassLayout
+        listOf("u4", "table:4"),                                              // 16 FieldLayout
+        listOf("blob"),                                                       // 17 StandAloneSig
+        listOf("table:2", "table:20"),                                       // 18 EventMap
+        listOf("table:20"),                                                   // 19 EventPtr
+        listOf("u2", "str", "coded:TypeDefOrRef"),                           // 20 Event
+        listOf("table:2", "table:23"),                                       // 21 PropertyMap
+        listOf("table:23"),                                                   // 22 PropertyPtr
+        listOf("u2", "str", "blob"),                                         // 23 Property
+        listOf("u2", "table:6", "coded:HasSemantics"),                       // 24 MethodSemantics
+        listOf("table:2", "coded:MethodDefOrRef", "coded:MethodDefOrRef"),   // 25 MethodImpl
+        listOf("str"),                                                        // 26 ModuleRef
+        listOf("blob"),                                                       // 27 TypeSpec
+        listOf("u2", "coded:MemberForwarded", "str", "table:26"),            // 28 ImplMap
+        listOf("u4", "table:4"),                                              // 29 FieldRVA
+        listOf("u4", "u4"),                                                   // 30 ENCLog
+        listOf("u4"),                                                         // 31 ENCMap
+        listOf("u4", "u2", "u2", "u2", "u2", "u4", "blob", "str", "str"),    // 32 Assembly
+        listOf("u4"),                                                         // 33 AssemblyProcessor
+        listOf("u4", "u4", "u4"),                                             // 34 AssemblyOS
+        listOf("u2", "u2", "u2", "u2", "u4", "blob", "str", "str", "blob")   // 35 AssemblyRef
+    )
+
     fun inspect(bytes: ByteArray): ManagedAssemblyMetadataEvidence {
-        if (bytes.isEmpty()) return ManagedAssemblyMetadataEvidence(emptyList(), emptyList())
-        val searchable = bytes.toString(Charsets.ISO_8859_1)
-        val frameworks = targetFrameworkPattern.findAll(searchable)
-            .map { it.value }
-            .distinct()
-            .take(MAX_FRAMEWORKS)
-            .toList()
+        if (bytes.isEmpty()) return emptyEvidence("入力が空です。")
+
+        val parsed = runCatching { parseManagedPe(bytes) }.getOrNull()
+        if (parsed != null) return parsed
+
+        val searchable = String(bytes, StandardCharsets.ISO_8859_1)
+        val frameworks = Regex(
+            """(?i)\.NET(?:CoreApp|Standard|Framework),Version=v\d+(?:\.\d+){1,3}"""
+        ).findAll(searchable).map { it.value }.distinct().take(MAX_FRAMEWORKS).toList()
         val references = knownAssemblyNames.filter { searchable.contains(it, ignoreCase = true) }
-        return ManagedAssemblyMetadataEvidence(frameworks, references)
+        val diagnostics = if (u16(bytes, 0) == 0x5A4D) {
+            listOf("PE/CLRメタデータを最後まで解析できませんでした。検出した文字列は未検証の手掛かりです。")
+        } else {
+            listOf("完全なmanaged PEメタデータではありません。検出した文字列は未検証の手掛かりです。")
+        }
+        return ManagedAssemblyMetadataEvidence(
+            targetFrameworkMonikers = frameworks,
+            referencedAssemblyNames = references,
+            metadataParsed = false,
+            diagnostics = diagnostics
+        )
     }
 
+    private fun parseManagedPe(bytes: ByteArray): ManagedAssemblyMetadataEvidence? {
+        if (u16(bytes, 0) != 0x5A4D) return null
+        val peOffset = u32(bytes, 0x3c)?.toIntChecked() ?: return null
+        if (u32(bytes, peOffset) != 0x00004550L) return null
+
+        val sectionCount = u16(bytes, peOffset + 6) ?: return null
+        val optionalSize = u16(bytes, peOffset + 20) ?: return null
+        if (sectionCount !in 1..96) return null
+        val optionalOffset = peOffset + 24
+        val magic = u16(bytes, optionalOffset) ?: return null
+        val directoryBase = when (magic) {
+            0x10b -> 96
+            0x20b -> 112
+            else -> return null
+        }
+        val directoryCountOffset = if (magic == 0x10b) 92 else 108
+        val directoryCount = u32(bytes, optionalOffset + directoryCountOffset) ?: return null
+        if (directoryCount <= 14 || optionalSize < directoryBase + 15 * 8) return null
+
+        val cliRva = u32(bytes, optionalOffset + directoryBase + 14 * 8) ?: return null
+        if (cliRva == 0L) return null
+        val sectionTable = optionalOffset + optionalSize
+        val sections = ArrayList<Section>(sectionCount)
+        repeat(sectionCount) { index ->
+            val offset = sectionTable + index * 40
+            val virtualSize = u32(bytes, offset + 8) ?: return null
+            val virtualAddress = u32(bytes, offset + 12) ?: return null
+            val rawSize = u32(bytes, offset + 16) ?: return null
+            val rawPointer = u32(bytes, offset + 20) ?: return null
+            sections += Section(virtualAddress, virtualSize, rawPointer, rawSize)
+        }
+
+        fun rvaToOffset(rva: Long): Int? {
+            if (rva < 0) return null
+            for (section in sections) {
+                val extent = maxOf(section.virtualSize, section.rawSize)
+                if (rva >= section.virtualAddress && rva - section.virtualAddress < extent) {
+                    val delta = rva - section.virtualAddress
+                    if (delta >= section.rawSize) return null
+                    val fileOffset = section.rawPointer + delta
+                    if (fileOffset > Int.MAX_VALUE) return null
+                    val result = fileOffset.toInt()
+                    if (result < 0 || result >= bytes.size) return null
+                    return result
+                }
+            }
+            return null
+        }
+
+        val cliOffset = rvaToOffset(cliRva) ?: return null
+        val metadataRva = u32(bytes, cliOffset + 8) ?: return null
+        val metadataSize = u32(bytes, cliOffset + 12)?.toIntChecked() ?: return null
+        if (metadataRva == 0L || metadataSize !in 32..MAX_METADATA_BYTES) return null
+        val metadataOffset = rvaToOffset(metadataRva) ?: return null
+        if (!rangeFits(bytes, metadataOffset, metadataSize)) return null
+        if (u32(bytes, metadataOffset) != 0x424a5342L) return null
+
+        val streams = readStreams(bytes, metadataOffset, metadataSize) ?: return null
+        val tables = streams["#~"] ?: streams["#-"] ?: return null
+        val strings = streams["#Strings"] ?: return null
+        val blobs = streams["#Blob"] ?: return null
+        val tableLayout = readTableLayout(bytes, metadataOffset, tables) ?: return null
+
+        val targetFrameworkTypes = findTargetFrameworkTypeRefs(
+            bytes, strings, tableLayout
+        )
+        val targetFrameworkConstructors = findTargetFrameworkConstructors(
+            bytes, strings, tableLayout, targetFrameworkTypes
+        )
+        val targetFrameworks = readTargetFrameworkAttributes(
+            bytes, blobs, tableLayout, targetFrameworkConstructors
+        )
+
+        val assemblyInfo = readAssemblyIdentity(bytes, strings, blobs, tableLayout)
+        val references = readAssemblyReferences(bytes, strings, blobs, tableLayout)
+
+        return ManagedAssemblyMetadataEvidence(
+            targetFrameworkMonikers = targetFrameworks.distinct().take(MAX_FRAMEWORKS),
+            referencedAssemblyNames = references.map { it.name }.distinct(),
+            assemblyReferences = references.take(MAX_ASSEMBLY_REFERENCES),
+            assemblyName = assemblyInfo.first,
+            assemblyVersion = assemblyInfo.second,
+            metadataParsed = true,
+            diagnostics = if (targetFrameworks.isEmpty()) {
+                listOf("TargetFrameworkAttributeは見つかりませんでした。")
+            } else emptyList()
+        )
+    }
+
+    private fun readStreams(
+        bytes: ByteArray,
+        root: Int,
+        metadataSize: Int
+    ): Map<String, StreamInfo>? {
+        val versionLength = u32(bytes, root + 12)?.toIntChecked() ?: return null
+        if (versionLength !in 1..256) return null
+        val versionEnd = root + 16 + versionLength
+        if (versionEnd < root || !rangeFits(bytes, root + 16, versionLength)) return null
+        var cursor = align4(versionEnd)
+        if (!rangeFits(bytes, cursor, 4)) return null
+        val streamCount = u16(bytes, cursor + 2) ?: return null
+        if (streamCount !in 1..32) return null
+        cursor += 4
+
+        val result = linkedMapOf<String, StreamInfo>()
+        repeat(streamCount) {
+            val relativeOffset = u32(bytes, cursor)?.toIntChecked() ?: return null
+            val size = u32(bytes, cursor + 4)?.toIntChecked() ?: return null
+            if (relativeOffset < 0 || size < 0 || relativeOffset.toLong() + size > metadataSize) return null
+            cursor += 8
+            val nameStart = cursor
+            var nameEnd = nameStart
+            val nameLimit = minOf(bytes.size, nameStart + 32)
+            while (nameEnd < nameLimit && bytes[nameEnd].toInt() != 0) nameEnd++
+            if (nameEnd == nameLimit) return null
+            val name = String(bytes, nameStart, nameEnd - nameStart, StandardCharsets.US_ASCII)
+            cursor = align4(nameEnd + 1)
+            if (cursor > root + metadataSize || !rangeFits(bytes, cursor, 0)) return null
+            if (name.isNotBlank()) result[name] = StreamInfo(root + relativeOffset, size)
+        }
+        return result
+    }
+
+    private data class TableLayout(
+        val stream: StreamInfo,
+        val rowCounts: IntArray,
+        val rowStarts: IntArray,
+        val rowSizes: IntArray,
+        val heapSizes: Int
+    )
+
+    private fun readTableLayout(
+        bytes: ByteArray,
+        root: Int,
+        stream: StreamInfo
+    ): TableLayout? {
+        val start = stream.offset
+        val end = start.toLong() + stream.size
+        if (stream.size < 24 || end > bytes.size) return null
+        val heapSizes = bytes[start + 6].toInt() and 0xff
+        val validMask = u64(bytes, start + 8) ?: return null
+        val counts = IntArray(64)
+        var cursor = start + 24
+        for (table in 0 until 64) {
+            if (((validMask ushr table) and 1L) != 0L) {
+                val count = u32(bytes, cursor)?.toIntChecked() ?: return null
+                if (count > MAX_TABLE_ROWS) return null
+                counts[table] = count
+                cursor += 4
+            }
+        }
+
+        val starts = IntArray(64) { -1 }
+        val sizes = IntArray(64)
+        var dataCursor = cursor.toLong()
+        for (table in 0..35) {
+            val count = counts[table]
+            if (count == 0) continue
+            val schema = tableSchemas.getOrNull(table) ?: return null
+            val rowSize = rowSize(schema, counts, heapSizes) ?: return null
+            val bytesForTable = rowSize.toLong() * count
+            if (rowSize <= 0 || dataCursor + bytesForTable > end) return null
+            starts[table] = dataCursor.toInt()
+            sizes[table] = rowSize
+            dataCursor += bytesForTable
+        }
+        return TableLayout(stream, counts, starts, sizes, heapSizes)
+    }
+
+    private fun rowSize(schema: List<String>, counts: IntArray, heapSizes: Int): Int? {
+        var total = 0
+        for (column in schema) {
+            val size = when {
+                column == "u2" -> 2
+                column == "u4" -> 4
+                column == "str" -> heapIndexSize(heapSizes, 0)
+                column == "guid" -> heapIndexSize(heapSizes, 1)
+                column == "blob" -> heapIndexSize(heapSizes, 2)
+                column.startsWith("table:") -> {
+                    val table = column.substringAfter(':').toIntOrNull() ?: return null
+                    tableIndexSize(counts.getOrElse(table) { 0 })
+                }
+                column.startsWith("coded:") -> codedIndexSize(
+                    column.substringAfter(':'), counts
+                ) ?: return null
+                else -> return null
+            }
+            total += size
+        }
+        return total
+    }
+
+    private fun heapIndexSize(heapSizes: Int, bit: Int): Int =
+        if ((heapSizes and (1 shl bit)) != 0) 4 else 2
+
+    private fun tableIndexSize(rows: Int): Int = if (rows < 65536) 2 else 4
+
+    private fun codedIndexSize(name: String, counts: IntArray): Int? {
+        val coded = codedIndexes[name] ?: return null
+        val maxRows = coded.tables.maxOfOrNull { counts.getOrElse(it) { 0 } } ?: 0
+        val limit = 1 shl (16 - coded.tagBits)
+        return if (maxRows < limit) 2 else 4
+    }
+
+    private fun findTargetFrameworkTypeRefs(
+        bytes: ByteArray,
+        strings: StreamInfo,
+        layout: TableLayout
+    ): Set<Int> {
+        val table = 1
+        val start = layout.rowStarts[table]
+        val count = layout.rowCounts[table]
+        if (start < 0 || count == 0) return emptySet()
+        val resolutionWidth = codedIndexSize("ResolutionScope", layout.rowCounts) ?: return emptySet()
+        val stringWidth = heapIndexSize(layout.heapSizes, 0)
+        val rowSize = layout.rowSizes[table]
+        return buildSet {
+            repeat(count) { index ->
+                val row = start + index * rowSize
+                val nameIndex = readIndex(bytes, row + resolutionWidth, stringWidth) ?: return@repeat
+                val namespaceIndex = readIndex(bytes, row + resolutionWidth + stringWidth, stringWidth) ?: return@repeat
+                val name = readHeapString(bytes, strings, nameIndex)
+                val namespace = readHeapString(bytes, strings, namespaceIndex)
+                if (name == "TargetFrameworkAttribute" && namespace == "System.Runtime.Versioning") {
+                    add(index + 1)
+                }
+            }
+        }
+    }
+
+    private fun findTargetFrameworkConstructors(
+        bytes: ByteArray,
+        strings: StreamInfo,
+        layout: TableLayout,
+        targetTypeRefs: Set<Int>
+    ): Set<Int> {
+        if (targetTypeRefs.isEmpty()) return emptySet()
+        val table = 10
+        val start = layout.rowStarts[table]
+        val count = layout.rowCounts[table]
+        if (start < 0 || count == 0) return emptySet()
+        val parentWidth = codedIndexSize("MemberRefParent", layout.rowCounts) ?: return emptySet()
+        val stringWidth = heapIndexSize(layout.heapSizes, 0)
+        val rowSize = layout.rowSizes[table]
+        return buildSet {
+            repeat(count) { index ->
+                val row = start + index * rowSize
+                val parent = readIndex(bytes, row, parentWidth) ?: return@repeat
+                val tag = parent and 0x7
+                val parentRow = parent ushr 3
+                val nameIndex = readIndex(bytes, row + parentWidth, stringWidth) ?: return@repeat
+                val name = readHeapString(bytes, strings, nameIndex)
+                if (tag == 1 && parentRow in targetTypeRefs && name == ".ctor") add(index + 1)
+            }
+        }
+    }
+
+    private fun readTargetFrameworkAttributes(
+        bytes: ByteArray,
+        blobs: StreamInfo,
+        layout: TableLayout,
+        constructorRows: Set<Int>
+    ): List<String> {
+        if (constructorRows.isEmpty()) return emptyList()
+        val table = 12
+        val start = layout.rowStarts[table]
+        val count = layout.rowCounts[table]
+        if (start < 0 || count == 0) return emptyList()
+        val parentWidth = codedIndexSize("HasCustomAttribute", layout.rowCounts) ?: return emptyList()
+        val typeWidth = codedIndexSize("CustomAttributeType", layout.rowCounts) ?: return emptyList()
+        val blobWidth = heapIndexSize(layout.heapSizes, 2)
+        val rowSize = layout.rowSizes[table]
+        return buildList {
+            repeat(count) { index ->
+                val row = start + index * rowSize
+                val parent = readIndex(bytes, row, parentWidth) ?: return@repeat
+                val type = readIndex(bytes, row + parentWidth, typeWidth) ?: return@repeat
+                val blobIndex = readIndex(bytes, row + parentWidth + typeWidth, blobWidth) ?: return@repeat
+                val parentIsAssembly = (parent and 0x1f) == 14 && (parent ushr 5) == 1
+                val constructorIsTargetFramework = (type and 0x7) == 3 &&
+                    (type ushr 3) in constructorRows
+                if (!parentIsAssembly || !constructorIsTargetFramework) return@repeat
+                val value = readHeapBlob(bytes, blobs, blobIndex) ?: return@repeat
+                val moniker = decodeTargetFrameworkAttribute(value) ?: return@repeat
+                if (targetFrameworkPattern.matches(moniker)) add(moniker)
+            }
+        }.distinct()
+    }
+
+    private fun readAssemblyIdentity(
+        bytes: ByteArray,
+        strings: StreamInfo,
+        blobs: StreamInfo,
+        layout: TableLayout
+    ): Pair<String?, String?> {
+        val table = 32
+        val start = layout.rowStarts[table]
+        if (start < 0 || layout.rowCounts[table] == 0) return null to null
+        val blobWidth = heapIndexSize(layout.heapSizes, 2)
+        val stringWidth = heapIndexSize(layout.heapSizes, 0)
+        var cursor = start + 4
+        val major = readIndex(bytes, cursor, 2) ?: return null to null
+        cursor += 2
+        val minor = readIndex(bytes, cursor, 2) ?: return null to null
+        cursor += 2
+        val build = readIndex(bytes, cursor, 2) ?: return null to null
+        cursor += 2
+        val revision = readIndex(bytes, cursor, 2) ?: return null to null
+        cursor += 2
+        cursor += 4
+        cursor += blobWidth
+        val nameIndex = readIndex(bytes, cursor, stringWidth) ?: return null to null
+        return readHeapString(bytes, strings, nameIndex).takeIf(String::isNotBlank) to
+            "$major.$minor.$build.$revision"
+    }
+
+    private fun readAssemblyReferences(
+        bytes: ByteArray,
+        strings: StreamInfo,
+        blobs: StreamInfo,
+        layout: TableLayout
+    ): List<AssemblyReferenceEvidence> {
+        val table = 35
+        val start = layout.rowStarts[table]
+        val count = layout.rowCounts[table]
+        if (start < 0 || count == 0) return emptyList()
+        val blobWidth = heapIndexSize(layout.heapSizes, 2)
+        val stringWidth = heapIndexSize(layout.heapSizes, 0)
+        val rowSize = layout.rowSizes[table]
+        return buildList {
+            repeat(minOf(count, MAX_ASSEMBLY_REFERENCES + 1)) { index ->
+                val row = start + index * rowSize
+                val major = readIndex(bytes, row, 2) ?: return@repeat
+                val minor = readIndex(bytes, row + 2, 2) ?: return@repeat
+                val build = readIndex(bytes, row + 4, 2) ?: return@repeat
+                val revision = readIndex(bytes, row + 6, 2) ?: return@repeat
+                val flags = readIndexLong(bytes, row + 8, 4) ?: return@repeat
+                val keyIndex = readIndex(bytes, row + 12, blobWidth) ?: return@repeat
+                val nameOffset = row + 12 + blobWidth
+                val nameIndex = readIndex(bytes, nameOffset, stringWidth) ?: return@repeat
+                val cultureIndex = readIndex(bytes, nameOffset + stringWidth, stringWidth) ?: return@repeat
+                val keyOrToken = readHeapBlob(bytes, blobs, keyIndex)
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
+                val name = readHeapString(bytes, strings, nameIndex)
+                if (name.isNotBlank()) {
+                    add(
+                        AssemblyReferenceEvidence(
+                            name = name.take(MAX_NAME_LENGTH),
+                            version = "$major.$minor.$build.$revision",
+                            culture = readHeapString(bytes, strings, cultureIndex).ifBlank { "neutral" },
+                            publicKeyOrToken = keyOrToken,
+                            flags = flags
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun decodeTargetFrameworkAttribute(blob: ByteArray): String? {
+        if (blob.size < 4 || u16(blob, 0) != 1) return null
+        val first = blob[2].toInt() and 0xff
+        if (first == 0xff) return null
+        val decoded = readCompressedUInt(blob, 2) ?: return null
+        val length = decoded.first
+        val contentStart = decoded.second
+        if (length !in 1..1024 || contentStart.toLong() + length > blob.size) return null
+        return String(blob, contentStart, length, StandardCharsets.UTF_8)
+    }
+
+    private fun readHeapString(bytes: ByteArray, stream: StreamInfo, index: Int): String {
+        if (index <= 0 || index >= stream.size) return ""
+        val start = stream.offset + index
+        val endLimit = minOf(stream.offset + stream.size, start + MAX_STRING_BYTES)
+        var end = start
+        while (end < endLimit && bytes[end].toInt() != 0) end++
+        if (end == endLimit) return ""
+        return String(bytes, start, end - start, StandardCharsets.UTF_8)
+    }
+
+    private fun readHeapBlob(bytes: ByteArray, stream: StreamInfo, index: Int): ByteArray? {
+        if (index < 0 || index >= stream.size) return null
+        if (index == 0) return ByteArray(0)
+        val start = stream.offset + index
+        val decoded = readCompressedUInt(bytes, start) ?: return null
+        val length = decoded.first
+        val content = decoded.second
+        if (length > MAX_BLOB_BYTES || content.toLong() + length > stream.offset.toLong() + stream.size) return null
+        return bytes.copyOfRange(content, content + length)
+    }
+
+    private fun readCompressedUInt(bytes: ByteArray, offset: Int): Pair<Int, Int>? {
+        if (offset < 0 || offset >= bytes.size) return null
+        val first = bytes[offset].toInt() and 0xff
+        return when {
+            (first and 0x80) == 0 -> first to (offset + 1)
+            (first and 0xc0) == 0x80 -> {
+                if (!rangeFits(bytes, offset, 2)) null
+                else (((first and 0x3f) shl 8) or (bytes[offset + 1].toInt() and 0xff)) to (offset + 2)
+            }
+            (first and 0xe0) == 0xc0 -> {
+                if (!rangeFits(bytes, offset, 4)) null
+                else (
+                    ((first and 0x1f) shl 24) or
+                        ((bytes[offset + 1].toInt() and 0xff) shl 16) or
+                        ((bytes[offset + 2].toInt() and 0xff) shl 8) or
+                        (bytes[offset + 3].toInt() and 0xff)
+                    ) to (offset + 4)
+            }
+            else -> null
+        }
+    }
+
+    private fun readIndex(bytes: ByteArray, offset: Int, width: Int): Int? =
+        readIndexLong(bytes, offset, width)?.takeIf { it <= Int.MAX_VALUE }?.toInt()
+
+    private fun readIndexLong(bytes: ByteArray, offset: Int, width: Int): Long? = when (width) {
+        2 -> u16(bytes, offset)?.toLong()
+        4 -> u32(bytes, offset)
+        else -> null
+    }
+
+    private fun align4(value: Int): Int {
+        if (value > Int.MAX_VALUE - 3) return Int.MAX_VALUE
+        return (value + 3) and -4
+    }
+
+    private fun rangeFits(bytes: ByteArray, offset: Int, length: Int): Boolean =
+        offset >= 0 && length >= 0 && offset.toLong() + length <= bytes.size
+
+    private fun emptyEvidence(diagnostic: String) = ManagedAssemblyMetadataEvidence(
+        targetFrameworkMonikers = emptyList(),
+        referencedAssemblyNames = emptyList(),
+        metadataParsed = false,
+        diagnostics = listOf(diagnostic)
+    )
+
+    private fun Long.toIntChecked(): Int? =
+        if (this in 0..Int.MAX_VALUE.toLong()) toInt() else null
+
+    private fun u16(bytes: ByteArray, offset: Int): Int? {
+        if (!rangeFits(bytes, offset, 2)) return null
+        return (bytes[offset].toInt() and 0xff) or
+            ((bytes[offset + 1].toInt() and 0xff) shl 8)
+    }
+
+    private fun u32(bytes: ByteArray, offset: Int): Long? {
+        if (!rangeFits(bytes, offset, 4)) return null
+        return (bytes[offset].toLong() and 0xff) or
+            ((bytes[offset + 1].toLong() and 0xff) shl 8) or
+            ((bytes[offset + 2].toLong() and 0xff) shl 16) or
+            ((bytes[offset + 3].toLong() and 0xff) shl 24)
+    }
+
+    private fun u64(bytes: ByteArray, offset: Int): Long? {
+        val low = u32(bytes, offset) ?: return null
+        val high = u32(bytes, offset + 4) ?: return null
+        return low or (high shl 32)
+    }
+
+    private const val MAX_METADATA_BYTES = 2 * 1024 * 1024
+    private const val MAX_TABLE_ROWS = 100_000
+    private const val MAX_ASSEMBLY_REFERENCES = 256
     private const val MAX_FRAMEWORKS = 6
+    private const val MAX_STRING_BYTES = 4096
+    private const val MAX_BLOB_BYTES = 4096
+    private const val MAX_NAME_LENGTH = 256
 }
