@@ -239,15 +239,17 @@ object ManagedAssemblyMetadataInspector {
 
         val assemblyInfo = readAssemblyIdentity(bytes, strings, blobs, tableLayout)
         val references = readAssemblyReferences(bytes, strings, blobs, tableLayout)
-        val typeReferences = readTypeReferences(
+        val rawTypeReferences = readTypeReferences(
             bytes, strings, tableLayout, references, assemblyInfo.first
         )
-        val typeDefinitions = readTypeDefinitions(
+        val rawTypeDefinitions = readTypeDefinitions(
             bytes, strings, blobs, tableLayout
         )
         val memberReferences = readMemberReferences(
-            bytes, strings, blobs, tableLayout, typeReferences, typeDefinitions, assemblyInfo.first
+            bytes, strings, blobs, tableLayout, rawTypeReferences, rawTypeDefinitions, assemblyInfo.first
         )
+        val typeReferences = rawTypeReferences.filter { it.fullName.isNotBlank() }
+        val typeDefinitions = rawTypeDefinitions.filter { it.fullName.isNotBlank() }
 
         return ManagedAssemblyMetadataEvidence(
             targetFrameworkMonikers = targetFrameworks.distinct().take(MAX_FRAMEWORKS),
@@ -258,9 +260,9 @@ object ManagedAssemblyMetadataInspector {
             metadataParsed = true,
             diagnostics = buildList {
                 if (targetFrameworks.isEmpty()) add("TargetFrameworkAttributeは見つかりませんでした。")
-                if (tableLayout.rowCounts[1] > typeReferences.size) add("TypeRefテーブルの一部を解析できませんでした。")
+                if (rawTypeReferences.count { it.fullName.isBlank() } > 0) add("TypeRefテーブルの一部を解析できませんでした。")
                 if (tableLayout.rowCounts[10] > memberReferences.size) add("MemberRefテーブルの一部または未対応形式を省略しました。")
-                if (tableLayout.rowCounts[2] > typeDefinitions.size) add("TypeDefテーブルの一部を解析できませんでした。")
+                if (rawTypeDefinitions.count { it.fullName.isBlank() } > 0) add("TypeDefテーブルの一部を解析できませんでした。")
             },
             typeReferences = typeReferences.take(MAX_TYPE_REFERENCES),
             memberReferences = memberReferences.take(MAX_MEMBER_REFERENCES),
@@ -549,14 +551,11 @@ object ManagedAssemblyMetadataInspector {
             return value
         }
 
-        return buildList {
-            rows.indices.forEach { index ->
-                val value = resolve(index) ?: return@forEach
-                if (value.fullName.isNotBlank()) {
-                    add(AssemblyTypeReferenceEvidence(value.fullName, value.assemblyName))
-                }
-            }
-        }.distinctBy { normalizeMetadataName(it.fullName) + "|" + normalizeMetadataName(it.assemblyName.orEmpty()) }
+        return rows.indices.map { index ->
+            val value = resolve(index)
+            if (value == null) AssemblyTypeReferenceEvidence("", null)
+            else AssemblyTypeReferenceEvidence(value.fullName, value.assemblyName)
+        }
     }
 
     private fun readTypeDefinitions(
@@ -590,19 +589,18 @@ object ManagedAssemblyMetadataInspector {
         val rawTypes = mutableListOf<RawType>()
         repeat(minOf(count, MAX_TYPE_DEFINITIONS)) { index ->
             val row = start + index * rowSize
-            val nameIndex = readIndex(bytes, row + 4, stringWidth) ?: return@repeat
-            val namespaceIndex = readIndex(bytes, row + 4 + stringWidth, stringWidth) ?: return@repeat
+            val nameIndex = readIndex(bytes, row + 4, stringWidth)
+            val namespaceIndex = readIndex(bytes, row + 4 + stringWidth, stringWidth)
             val extendsOffset = row + 4 + stringWidth * 2
             val fieldListOffset = extendsOffset + extendsWidth
-            val firstField = readIndex(bytes, fieldListOffset, fieldIndexWidth) ?: return@repeat
-            val firstMethod = readIndex(bytes, fieldListOffset + fieldIndexWidth, methodIndexWidth) ?: return@repeat
-            val name = readHeapString(bytes, strings, nameIndex)
-            if (name.isBlank()) return@repeat
-            val namespace = readHeapString(bytes, strings, namespaceIndex)
+            val firstField = readIndex(bytes, fieldListOffset, fieldIndexWidth)
+            val firstMethod = readIndex(bytes, fieldListOffset + fieldIndexWidth, methodIndexWidth)
+            val name = nameIndex?.let { readHeapString(bytes, strings, it) }.orEmpty()
+            val namespace = namespaceIndex?.let { readHeapString(bytes, strings, it) }.orEmpty()
             rawTypes += RawType(
-                fullName = if (namespace.isBlank()) name else "$namespace.$name",
-                firstField = firstField,
-                firstMethod = firstMethod
+                fullName = if (name.isBlank()) "" else if (namespace.isBlank()) name else "$namespace.$name",
+                firstField = firstField ?: 0,
+                firstMethod = firstMethod ?: 0
             )
         }
 
@@ -657,7 +655,7 @@ object ManagedAssemblyMetadataInspector {
                     )
                 )
             }
-        }.distinctBy { normalizeMetadataName(it.fullName) }
+        }
     }
 
     private fun readMemberReferences(
