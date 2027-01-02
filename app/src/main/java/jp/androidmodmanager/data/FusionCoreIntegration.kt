@@ -211,6 +211,8 @@ class FusionCoreIntegration(private val context: Context) {
             var visitedNodes = 0
             var remainingBytes = MAX_ASSEMBLY_SCAN_BYTES
             var scanTruncated = false
+            var apiInventoryTruncated = false
+            val apiInventoryBudget = FusionCoreApiInventoryBudget()
 
             fun scanFolder(folderName: String, isPluginFolder: Boolean) {
                 val folder = bepinexFolder.findFile(folderName)?.takeIf { it.isDirectory }
@@ -253,8 +255,23 @@ class FusionCoreIntegration(private val context: Context) {
                                     val parsed = evidence.metadataParsed &&
                                         !evidence.assemblyName.isNullOrBlank() &&
                                         !evidence.assemblyVersion.isNullOrBlank()
-                                    if (parsed && !evidence.apiSurfaceComplete) {
-                                        uninspectedFiles += "$relativePath（API定義一覧が安全な解析上限を超えました。不在判定は省略）"
+                                    val retainApiSurface = when {
+                                        !parsed || !evidence.apiSurfaceComplete -> false
+                                        isPluginFolder -> apiInventoryBudget.tryReserve(evidence)
+                                        else -> apiInventoryBudget.tryReserve(
+                                            typeReferences = 0,
+                                            memberReferences = 0,
+                                            typeDefinitions = evidence.typeDefinitions
+                                        )
+                                    }
+                                    if (parsed && !retainApiSurface) {
+                                        val reason = if (!evidence.apiSurfaceComplete) {
+                                            "DLL単体のAPI定義一覧が不完全です"
+                                        } else {
+                                            apiInventoryTruncated = true
+                                            "FusionCore全体のAPI情報保持上限に達しました"
+                                        }
+                                        uninspectedFiles += "$relativePath（" + reason + "。API不在判定は省略）"
                                     }
                                     if (isPluginFolder) {
                                         pluginAssemblies += FusionCorePluginAssembly(
@@ -264,10 +281,10 @@ class FusionCoreIntegration(private val context: Context) {
                                             assemblyVersion = evidence.assemblyVersion,
                                             references = evidence.assemblyReferences,
                                             metadataParsed = parsed,
-                                            typeReferences = evidence.typeReferences,
-                                            memberReferences = evidence.memberReferences,
-                                            typeDefinitions = evidence.typeDefinitions,
-                                            apiSurfaceComplete = evidence.apiSurfaceComplete,
+                                            typeReferences = if (retainApiSurface) evidence.typeReferences else emptyList(),
+                                            memberReferences = if (retainApiSurface) evidence.memberReferences else emptyList(),
+                                            typeDefinitions = if (retainApiSurface) evidence.typeDefinitions else emptyList(),
+                                            apiSurfaceComplete = retainApiSurface,
                                             targetFrameworkMonikers = evidence.targetFrameworkMonikers,
                                             pinvokeMethodCount = evidence.pinvokeMethodCount
                                         )
@@ -277,8 +294,8 @@ class FusionCoreIntegration(private val context: Context) {
                                             version = evidence.assemblyVersion!!,
                                             relativePath = relativePath,
                                             isPlugin = false,
-                                            typeDefinitions = evidence.typeDefinitions,
-                                            apiSurfaceComplete = evidence.apiSurfaceComplete
+                                            typeDefinitions = if (retainApiSurface) evidence.typeDefinitions else emptyList(),
+                                            apiSurfaceComplete = retainApiSurface
                                         )
                                     }
                                     if (!parsed) {
@@ -334,7 +351,7 @@ class FusionCoreIntegration(private val context: Context) {
                 pluginDllsSeen = pluginDllsSeen,
                 uninspectedFiles = uninspectedFiles,
                 searchedFolders = searchedFolders,
-                scanTruncated = scanTruncated
+                scanTruncated = scanTruncated || apiInventoryTruncated
             )
         }
 

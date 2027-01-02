@@ -180,7 +180,7 @@ class FusionCorePackageArchiveTest {
     }
 
     private fun managedPe(isManaged: Boolean = true): ByteArray {
-        val bytes = ByteArray(0x98 + 224)
+        val bytes = ByteArray(0x200 + 0x100)
         fun put16(offset: Int, value: Int) {
             bytes[offset] = (value and 0xff).toByte()
             bytes[offset + 1] = ((value ushr 8) and 0xff).toByte()
@@ -197,14 +197,26 @@ class FusionCorePackageArchiveTest {
         put32(0x3c, peOffset)
         put32(peOffset, 0x00004550)
         put16(peOffset + 4, 0x014c)
+        put16(peOffset + 6, 1)
         put16(peOffset + 20, 224)
         put16(optionalHeader, 0x10b)
-        put32(optionalHeader + 92, 15)
-        put32(optionalHeader + 96 + (14 * 8), if (isManaged) 0x2000 else 0)
-        put32(optionalHeader + 96 + (14 * 8) + 4, if (isManaged) 72 else 0)
+        put32(optionalHeader + 92, 16)
+        if (isManaged) {
+            val clrDirectory = optionalHeader + 96 + (14 * 8)
+            put32(clrDirectory, 0x2000)
+            put32(clrDirectory + 4, 72)
+            val section = optionalHeader + 224
+            put32(section + 8, 0x100)
+            put32(section + 12, 0x2000)
+            put32(section + 16, 0x100)
+            put32(section + 20, 0x200)
+            put32(0x200, 72)
+            put32(0x208, 0x2048)
+            put32(0x20c, 16)
+            put32(0x248, 0x424a5342)
+        }
         return bytes
     }
-
     private fun temporaryDirectory(): File =
         File(System.getProperty("java.io.tmpdir"), "fusion-package-test-" + UUID.randomUUID())
             .apply { check(mkdirs() || isDirectory) }

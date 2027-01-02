@@ -3,6 +3,8 @@ package jp.androidmodmanager.data
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
+import org.json.JSONObject
 import org.junit.Test
 
 class FusionCoreInstallRegistryTest {
@@ -102,6 +104,39 @@ class FusionCoreInstallRegistryTest {
         val decoded = FusionCoreInstallRegistry.decodeOrNull(encoded)
         assertEquals(snapshot, decoded?.single()?.modSnapshot)
         assertEquals(first, decoded)
+    }
+
+    @Test
+    fun rejectsFractionalRegistryFormatVersion() {
+        val raw = JSONObject(FusionCoreInstallRegistry.encode(emptyList()))
+            .put("version", 2.9)
+            .toString()
+        assertNull(FusionCoreInstallRegistry.decodeOrNull(raw))
+    }
+
+    @Test
+    fun rejectsWrongTypeSnapshotArraysInsteadOfDroppingThem() {
+        val snapshot = FusionCoreModSnapshot(
+            modId = "sample.mod",
+            modName = "Sample",
+            version = "1.0.0",
+            gameVersion = "2026.1",
+            loader = "BepInEx",
+            dependenciesJson = "[]",
+            conflicts = listOf("OtherMod"),
+            dllNames = listOf("Plugin.dll")
+        )
+        val file = FusionCoreManagedFile("Owned/Plugin.dll", "a".repeat(64), 100L)
+        val encoded = FusionCoreInstallRegistry.encode(
+            FusionCoreInstallRegistry.merge(emptyList(), "Owned", "Sample.zip", listOf(file), 1L, snapshot)
+        )
+        val root = JSONObject(encoded)
+        root.getJSONArray("installs")
+            .getJSONObject(0)
+            .getJSONObject("mod")
+            .put("conflicts", "not-an-array")
+
+        assertNull(FusionCoreInstallRegistry.decodeOrNull(root.toString()))
     }
 
     @Test

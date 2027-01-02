@@ -333,3 +333,17 @@ Full notes: [docs/Phase25_SNR_FusionCore_Analysis_JA.md](docs/Phase25_SNR_Fusion
 Specification: [docs/AUMOD_FORMAT_V1.md](docs/AUMOD_FORMAT_V1.md).
 
 **Phase 26 boundary:** a valid AUMOD report confirms the package's declared metadata and payload integrity only. The custom game-process runtime, AUMOD installation, independent game launch, FusionCore fork integration, and physical-device gameplay test remain future work.
+
+
+## Phase 27 — validation hardening and scan memory controls
+
+- Hardens AUMOD manifest parsing against deeply nested JSON; the nesting limit is 64 levels and malformed bracket structure is rejected before JSONObject parsing.
+- Requires an exact integral AUMOD format version. Present-but-wrong-type dependency/conflict fields are rejected instead of silently discarded.
+- Rejects file / child-path collisions and common executable or nested-container signatures disguised as asset/config files. Common script and bytecode extensions are not allowed in AUMOD v1.
+- Rechecks the archive length and SHA-256 after inspection to detect a file changing while it is being scanned.
+- Replaces the previous CLR-flag-only PE check with mapped CLR-directory validation: section mapping, directory length, CLR header size, metadata RVA, and the BSJB metadata-root signature are checked before a DLL is called managed.
+- Adds an aggregate FusionCore API-inventory budget across all scanned DLLs. When the budget is exceeded, the corresponding API surface is omitted and the report remains incomplete instead of retaining a large object graph.
+- Precomputes TypeDef full-name lists once per metadata decode and bounds persisted AssemblyRef name/culture text.
+- Adds regression tests for malformed JSON nesting, fractional format versions, wrong dependency/conflict JSON types, disguised executable assets, file/child path collisions, invalid CLR headers, and aggregate API inventory limits.
+
+The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a validated package container until a real runtime API and a game-process loader have been implemented and device-tested.

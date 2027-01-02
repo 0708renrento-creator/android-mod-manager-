@@ -177,7 +177,7 @@ class AumodPackageInspectorTest {
         val root = temporaryDirectory()
         try {
             val packageFile = createPackage(root, nativeEntrypoint = true)
-            assertRejected(packageFile, "managed PE/CLR")
+            assertRejected(packageFile, "PE/CLRヘッダー")
         } finally {
             root.deleteRecursively()
         }
@@ -230,11 +230,122 @@ class AumodPackageInspectorTest {
         }
     }
 
+    @Test
+    fun rejectsFractionalFormatVersion() {
+        val root = temporaryDirectory()
+        try {
+            val packageFile = createPackage(root) { manifest ->
+                manifest.put("formatVersion", 1.9)
+            }
+            assertRejected(packageFile, "バージョン")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsDeeplyNestedIgnoredJsonValues() {
+        val root = temporaryDirectory()
+        try {
+            val packageFile = createPackage(root, manifestTextTransform = { json ->
+                json.dropLast(1) + ",\"ignored\":" + "[".repeat(80) + "0" + "]".repeat(80) + "}"
+            })
+            assertRejected(packageFile, "入れ子")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsDependenciesWhenPresentWithWrongJsonType() {
+        val root = temporaryDirectory()
+        try {
+            val packageFile = createPackage(root) { manifest ->
+                manifest.put("dependencies", "not-an-array")
+            }
+            assertRejected(packageFile, "配列")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsNullDependenciesWhenFieldIsPresent() {
+        val root = temporaryDirectory()
+        try {
+            val packageFile = createPackage(root) { manifest ->
+                manifest.put("dependencies", JSONObject.NULL)
+            }
+            assertRejected(packageFile, "配列")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsConflictsWhenPresentWithWrongJsonType() {
+        val root = temporaryDirectory()
+        try {
+            val packageFile = createPackage(root) { manifest ->
+                manifest.put("conflicts", JSONObject().put("id", "com.example.other"))
+            }
+            assertRejected(packageFile, "配列")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsExecutablePayloadDisguisedAsAsset() {
+        val root = temporaryDirectory()
+        try {
+            val disguised = managedPe()
+            val packageFile = createPackage(
+                root,
+                extraEntries = listOf("assets/picture.bin" to disguised)
+            ) { manifest ->
+                manifest.getJSONArray("files").put(
+                    JSONObject()
+                        .put("path", "assets/picture.bin")
+                        .put("sha256", sha256(disguised))
+                        .put("role", "asset")
+                )
+            }
+            assertRejected(packageFile, "実行可能形式")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsFileAndChildPathCollision() {
+        val root = temporaryDirectory()
+        try {
+            val child = "payload/SampleMod.dll/payload.bin"
+            val childBytes = byteArrayOf(1, 2, 3)
+            val packageFile = createPackage(
+                root,
+                extraEntries = listOf(child to childBytes)
+            ) { manifest ->
+                manifest.getJSONArray("files").put(
+                    JSONObject()
+                        .put("path", child)
+                        .put("sha256", sha256(childBytes))
+                        .put("role", "asset")
+                )
+            }
+            assertRejected(packageFile, "パスが衝突")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun createPackage(
         root: File,
         extraEntries: List<Pair<String, ByteArray>> = emptyList(),
         nativeEntrypoint: Boolean = false,
-        customize: (JSONObject) -> Unit = {}
+        customize: (JSONObject) -> Unit = {},
+        manifestTextTransform: (String) -> String = { it }
     ): File {
         val payload = listOf(
             "payload/SampleMod.dll" to if (nativeEntrypoint) nativePe() else managedPe(),
@@ -287,7 +398,7 @@ class AumodPackageInspectorTest {
         val packageFile = File(root, "sample.aumod")
         ZipOutputStream(FileOutputStream(packageFile)).use { zip ->
             zip.putNextEntry(ZipEntry(AumodPackageInspector.MANIFEST_NAME))
-            zip.write(manifest.toString().toByteArray(Charsets.UTF_8))
+            zip.write(manifestTextTransform(manifest.toString()).toByteArray(Charsets.UTF_8))
             zip.closeEntry()
             payload.forEach { (path, bytes) ->
                 zip.putNextEntry(ZipEntry(path))
@@ -317,7 +428,7 @@ class AumodPackageInspectorTest {
     private fun nativePe(): ByteArray = pe(isManaged = false)
 
     private fun pe(isManaged: Boolean): ByteArray {
-        val bytes = ByteArray(0x98 + 224)
+        val bytes = ByteArray(0x200 + 0x100)
         fun put16(offset: Int, value: Int) {
             bytes[offset] = (value and 0xff).toByte()
             bytes[offset + 1] = ((value ushr 8) and 0xff).toByte()
@@ -334,14 +445,26 @@ class AumodPackageInspectorTest {
         put32(0x3c, peOffset)
         put32(peOffset, 0x00004550)
         put16(peOffset + 4, 0x014c)
+        put16(peOffset + 6, 1)
         put16(peOffset + 20, 224)
         put16(optionalHeader, 0x10b)
-        put32(optionalHeader + 92, 15)
-        put32(optionalHeader + 96 + (14 * 8), if (isManaged) 0x2000 else 0)
-        put32(optionalHeader + 96 + (14 * 8) + 4, if (isManaged) 72 else 0)
+        put32(optionalHeader + 92, 16)
+        if (isManaged) {
+            val clrDirectory = optionalHeader + 96 + (14 * 8)
+            put32(clrDirectory, 0x2000)
+            put32(clrDirectory + 4, 72)
+            val section = optionalHeader + 224
+            put32(section + 8, 0x100)
+            put32(section + 12, 0x2000)
+            put32(section + 16, 0x100)
+            put32(section + 20, 0x200)
+            put32(0x200, 72)
+            put32(0x208, 0x2048)
+            put32(0x20c, 16)
+            put32(0x248, 0x424a5342)
+        }
         return bytes
     }
-
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 

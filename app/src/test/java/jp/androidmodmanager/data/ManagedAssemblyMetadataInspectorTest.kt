@@ -267,6 +267,7 @@ class ManagedAssemblyMetadataInspectorTest {
         putU32(image, section + 20, 0x200)
 
         // IMAGE_COR20_HEADER at RVA 0x2000 / file offset 0x200.
+        putU32(image, 0x200, 72)
         putU32(image, 0x208, 0x2100)
         putU32(image, 0x20c, metadata.size)
         metadata.copyInto(image, destinationOffset = 0x300)

@@ -136,7 +136,13 @@ internal object FusionCoreInstallRegistry {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
             val root = JSONObject(raw)
-            val version = root.optInt("version", -1)
+            val versionValue = root.opt("version")
+            require(
+                versionValue is Number &&
+                    versionValue.toDouble().isFinite() &&
+                    versionValue.toDouble() == versionValue.toInt().toDouble()
+            )
+            val version = (versionValue as Number).toInt()
             require(version in SUPPORTED_FORMAT_VERSIONS)
             val records = root.getJSONArray("installs")
             val decoded = mutableListOf<FusionCoreManagedInstall>()
@@ -198,11 +204,20 @@ internal object FusionCoreInstallRegistry {
     }
 
     private fun snapshotFromJson(json: JSONObject): FusionCoreModSnapshot {
-        fun optionalText(key: String): String? =
-            if (json.isNull(key)) null else json.optString(key).takeIf(String::isNotBlank)
+        fun optionalText(key: String): String? {
+            if (!json.has(key) || json.isNull(key)) return null
+            val value = json.opt(key)
+            require(value is String && value.length <= 300 && value.none { it.isISOControl() })
+            return value.takeIf(String::isNotBlank)
+        }
+        fun optionalArray(key: String): JSONArray {
+            if (!json.has(key) || json.isNull(key)) return JSONArray()
+            return json.optJSONArray(key)
+                ?: throw IllegalArgumentException("管理記録の" + key + "配列形式が正しくありません")
+        }
         val dependencies = if (json.isNull("dependenciesJson")) "[]" else json.getString("dependenciesJson")
-        val conflictsJson = json.optJSONArray("conflicts") ?: JSONArray()
-        val dllNamesJson = json.optJSONArray("dllNames") ?: JSONArray()
+        val conflictsJson = optionalArray("conflicts")
+        val dllNamesJson = optionalArray("dllNames")
         require(conflictsJson.length() <= 200 && dllNamesJson.length() <= 100)
         val snapshot = FusionCoreModSnapshot(
             modId = optionalText("modId"),

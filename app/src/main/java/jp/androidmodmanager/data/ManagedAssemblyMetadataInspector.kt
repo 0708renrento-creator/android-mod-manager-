@@ -231,7 +231,11 @@ object ManagedAssemblyMetadataInspector {
             return null
         }
 
+        val cliDirectorySize = u32(bytes, optionalOffset + directoryBase + (14 * 8) + 4) ?: return null
+        if (cliDirectorySize < 72L) return null
         val cliOffset = rvaToOffset(cliRva) ?: return null
+        val cliHeaderSize = u32(bytes, cliOffset) ?: return null
+        if (cliHeaderSize < 72L || cliHeaderSize > cliDirectorySize) return null
         val metadataRva = u32(bytes, cliOffset + 8) ?: return null
         val metadataSize = u32(bytes, cliOffset + 12)?.toIntChecked() ?: return null
         if (metadataRva == 0L || metadataSize !in 32..MAX_METADATA_BYTES) return null
@@ -548,7 +552,7 @@ object ManagedAssemblyMetadataInspector {
             val scope = readIndex(bytes, row, scopeWidth) ?: return@repeat
             val nameIndex = readIndex(bytes, row + scopeWidth, stringWidth) ?: return@repeat
             val namespaceIndex = readIndex(bytes, row + scopeWidth + stringWidth, stringWidth) ?: return@repeat
-            val name = readHeapString(bytes, strings, nameIndex)
+            val name = readHeapString(bytes, strings, nameIndex).take(MAX_NAME_LENGTH)
             if (name.isNotBlank()) {
                 rows += RawTypeReference(
                     name = name.take(MAX_NAME_LENGTH),
@@ -649,6 +653,8 @@ object ManagedAssemblyMetadataInspector {
             )
         }
 
+        val typeDefinitionNames = rawTypes.map { it.fullName }
+
         fun memberRows(first: Int, endExclusive: Int, targetCount: Int): IntRange {
             if (first <= 0 || endExclusive <= first || first > targetCount + 1) return IntRange.EMPTY
             val last = minOf(endExclusive - 1, targetCount)
@@ -678,7 +684,7 @@ object ManagedAssemblyMetadataInspector {
             return AssemblyFieldDefinitionEvidence(
                 name = name,
                 normalizedSignature = normalizeMemberSignature(
-                    rawSignature, AssemblyMemberKind.FIELD, typeReferences, rawTypes.map { it.fullName }, ownAssemblyName
+                    rawSignature, AssemblyMemberKind.FIELD, typeReferences, typeDefinitionNames, ownAssemblyName
                 ),
                 externallyVisible = (flags and 0x7) in setOf(4, 5, 6)
             )
@@ -700,7 +706,7 @@ object ManagedAssemblyMetadataInspector {
             return AssemblyMethodDefinitionEvidence(
                 name = name,
                 normalizedSignature = normalizeMemberSignature(
-                    rawSignature, AssemblyMemberKind.METHOD, typeReferences, rawTypes.map { it.fullName }, ownAssemblyName
+                    rawSignature, AssemblyMemberKind.METHOD, typeReferences, typeDefinitionNames, ownAssemblyName
                 ),
                 externallyVisible = (flags and 0x7) in setOf(4, 5, 6)
             )
@@ -761,6 +767,7 @@ object ManagedAssemblyMetadataInspector {
         val stringWidth = heapIndexSize(layout.heapSizes, 0)
         val blobWidth = heapIndexSize(layout.heapSizes, 2)
         val rowSize = layout.rowSizes[table]
+        val typeDefinitionNames = typeDefinitions.map { it.fullName }
         return buildList {
             repeat(minOf(count, MAX_MEMBER_REFERENCES)) { index ->
                 val row = start + index * rowSize
@@ -795,7 +802,7 @@ object ManagedAssemblyMetadataInspector {
                         memberName = name,
                         kind = kind,
                         normalizedSignature = normalizeMemberSignature(
-                            rawSignature, kind, typeReferences, typeDefinitions.map { it.fullName }, ownAssemblyName
+                            rawSignature, kind, typeReferences, typeDefinitionNames, ownAssemblyName
                         ),
                         signatureFingerprint = MessageDigest.getInstance("SHA-256").digest(rawSignature)
                             .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
@@ -999,7 +1006,7 @@ object ManagedAssemblyMetadataInspector {
         cursor += 4
         cursor += blobWidth
         val nameIndex = readIndex(bytes, cursor, stringWidth) ?: return null to null
-        return readHeapString(bytes, strings, nameIndex).takeIf(String::isNotBlank) to
+        return readHeapString(bytes, strings, nameIndex).take(MAX_NAME_LENGTH).takeIf(String::isNotBlank) to
             "$major.$minor.$build.$revision"
     }
 
@@ -1036,7 +1043,7 @@ object ManagedAssemblyMetadataInspector {
                         AssemblyReferenceEvidence(
                             name = name.take(MAX_NAME_LENGTH),
                             version = "$major.$minor.$build.$revision",
-                            culture = readHeapString(bytes, strings, cultureIndex).ifBlank { "neutral" },
+                            culture = readHeapString(bytes, strings, cultureIndex).take(MAX_NAME_LENGTH).ifBlank { "neutral" },
                             publicKeyOrToken = keyOrToken,
                             flags = flags
                         )

@@ -66,7 +66,9 @@ object AumodPackageInspector {
     private const val MAX_ENTRIES = 256
     private const val MAX_FILES = 128
     private const val MAX_MANIFEST_BYTES = 256 * 1024
-    private const val MAX_PE_HEADER_BYTES = 1024 * 1024
+    private const val MAX_PE_HEADER_BYTES = 2 * 1024 * 1024
+    private const val MAX_JSON_NESTING = 64
+    private const val MAX_CONTENT_SIGNATURE_BYTES = 8
     private const val MAX_MANAGED_ASSEMBLIES = 16
     private const val MAX_DEPENDENCIES = 64
     private const val MAX_CONFLICTS = 64
@@ -78,18 +80,23 @@ object AumodPackageInspector {
     private val rangePattern = Regex("^[0-9A-Za-z*<>=.^~|+ -]{1,64}$")
     private val hashPattern = Regex("^[a-fA-F0-9]{64}$")
     private val allowedRoles = setOf("entrypoint", "managed-library", "asset", "config")
-    private val blockedExtensions = setOf("so", "exe", "com", "bat", "cmd", "ps1", "sh", "apk", "dex", "jar", "msi", "dylib")
+    private val blockedExtensions = setOf(
+        "so", "exe", "com", "bat", "cmd", "ps1", "psm1", "sh", "apk", "dex", "jar",
+        "msi", "dylib", "lua", "js", "mjs", "cjs", "py", "pyc", "pyo", "class", "wasm"
+    )
 
     private data class ActualFile(
         val path: String,
         val sizeBytes: Long,
         val sha256: String,
-        val peHeader: ByteArray?
+        val peHeader: ByteArray?,
+        val hasExecutableSignature: Boolean
     )
 
     fun inspect(file: File): AumodPackageInspection {
         require(file.isFile) { "AUMODファイルが見つかりません" }
-        require(file.length() in 1L..MAX_ARCHIVE_BYTES) {
+        val initialArchiveSize = file.length()
+        require(initialArchiveSize in 1L..MAX_ARCHIVE_BYTES) {
             "AUMODファイルのサイズが上限（512MB）を超えています"
         }
 
@@ -160,6 +167,7 @@ object AumodPackageInspector {
                     val digest = MessageDigest.getInstance("SHA-256")
                     val manifestOutput = if (isManifest) ByteArrayOutputStream() else null
                     val peOutput = if (isManagedAssembly) ByteArrayOutputStream() else null
+                    val signatureOutput = if (!isManifest && !isManagedAssembly) ByteArrayOutputStream() else null
                     var entryBytes = 0L
                     val buffer = ByteArray(32 * 1024)
 
@@ -188,15 +196,23 @@ object AumodPackageInspector {
                             val amount = minOf(read, MAX_PE_HEADER_BYTES - peOutput.size())
                             peOutput.write(buffer, 0, amount)
                         }
+                        if (signatureOutput != null && signatureOutput.size() < MAX_CONTENT_SIGNATURE_BYTES) {
+                            val amount = minOf(read, MAX_CONTENT_SIGNATURE_BYTES - signatureOutput.size())
+                            signatureOutput.write(buffer, 0, amount)
+                        }
                     }
 
                     val contentHash = digest.digest().toHexString()
                     if (isManifest) manifestBytes = manifestOutput?.toByteArray()
+                    val contentSignature = signatureOutput?.toByteArray() ?: ByteArray(0)
                     actualFiles[key] = ActualFile(
                         path = path,
                         sizeBytes = entryBytes,
                         sha256 = contentHash,
-                        peHeader = peOutput?.toByteArray()
+                        peHeader = peOutput?.toByteArray(),
+                        hasExecutableSignature = !isManifest && (
+                            isManagedAssembly || looksLikeExecutableSignature(contentSignature)
+                        )
                     )
                     zip.closeEntry()
                 }
@@ -207,8 +223,22 @@ object AumodPackageInspector {
             throw IllegalArgumentException("AUMOD ZIPが破損しているか、正しいZIP形式ではありません", error)
         }
 
+        require(file.length() == initialArchiveSize && sha256File(file) == archiveHash) {
+            "検証中にAUMODファイルが変更されました。もう一度取り込んでください"
+        }
+
         val parsedManifest = manifestBytes
             ?: throw IllegalArgumentException("ルート直下にaumod.jsonがありません")
+        val actualFileKeys = actualFiles.keys
+        actualFileKeys.forEach { filePath ->
+            val segments = filePath.split('/')
+            for (index in 1 until segments.size) {
+                val parentPath = segments.take(index).joinToString("/").lowercase(Locale.ROOT)
+                require(parentPath !in actualFileKeys) {
+                    "AUMOD内でファイルとフォルダーのパスが衝突しています：" + filePath
+                }
+            }
+        }
         val manifest = parseManifest(parsedManifest)
 
         val declaredByKey = manifest.files.associateBy {
@@ -254,13 +284,16 @@ object AumodPackageInspector {
                         "managed-assemblyロールにはDLLを指定してください：" + declaration.path
                     }
                     val pe = ManagedAssemblyInspector.inspect(actual.peHeader ?: ByteArray(0))
-                    require(pe.isPe && pe.managed == true) {
-                        "DLLが有効なmanaged PE/CLRアセンブリではありません：" + declaration.path
+                    require(pe.isPe && pe.managed == true && pe.validClrHeader) {
+                        "DLLのPE/CLRヘッダーまたはCLRメタデータ位置を検証できません：" + declaration.path
                     }
                 }
                 "asset", "config" -> {
                     require(extension != "dll") {
                         "DLLをasset/configとして登録できません：" + declaration.path
+                    }
+                    require(!actual.hasExecutableSignature) {
+                        "asset/config内に実行可能形式またはネストされた実行コンテナが含まれています：" + declaration.path
                     }
                 }
             }
@@ -276,6 +309,7 @@ object AumodPackageInspector {
     }
 
     private fun parseManifest(bytes: ByteArray): AumodPackageManifest {
+        validateJsonNesting(bytes)
         val root = try {
             JSONObject(bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF"))
         } catch (error: Exception) {
@@ -286,7 +320,11 @@ object AumodPackageInspector {
             "aumod.jsonのformatはAUMODである必要があります"
         }
         val versionValue = root.opt("formatVersion")
-        require(versionValue is Number && versionValue.toInt() == FORMAT_VERSION) {
+        require(
+            versionValue is Number &&
+                versionValue.toDouble().isFinite() &&
+                versionValue.toDouble() == FORMAT_VERSION.toDouble()
+        ) {
             "未対応のAUMODフォーマットバージョンです"
         }
 
@@ -348,8 +386,8 @@ object AumodPackageInspector {
             "managed-libraryが上限を超えています"
         }
 
-        val dependencies = parseDependencies(root.optJSONArray("dependencies"))
-        val conflicts = parseConflicts(root.optJSONArray("conflicts"))
+        val dependencies = parseDependencies(optionalArray(root, "dependencies"))
+        val conflicts = parseConflicts(optionalArray(root, "conflicts"))
 
         return AumodPackageManifest(
             modId = modId,
@@ -365,6 +403,12 @@ object AumodPackageInspector {
             conflicts = conflicts,
             files = files
         )
+    }
+
+    private fun optionalArray(root: JSONObject, key: String): JSONArray? {
+        if (!root.has(key)) return null
+        return root.optJSONArray(key)
+            ?: throw IllegalArgumentException(key + "は配列で指定してください")
     }
 
     private fun parseDependencies(array: JSONArray?): List<AumodDependency> {
@@ -430,6 +474,78 @@ object AumodPackageInspector {
             "AUMOD内に危険または不正な相対パスがあります：" + raw.take(100)
         }
         return segments.joinToString("/")
+    }
+
+    private fun validateJsonNesting(bytes: ByteArray) {
+        val text = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF")
+        val stack = CharArray(MAX_JSON_NESTING)
+        var depth = 0
+        var inString = false
+        var escaped = false
+
+        text.forEach { character ->
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    character == '\\' -> escaped = true
+                    character == '"' -> inString = false
+                }
+            } else {
+                when (character) {
+                    '"' -> inString = true
+                    '{', '[' -> {
+                        require(depth < MAX_JSON_NESTING) {
+                            "aumod.jsonの入れ子が上限（" + MAX_JSON_NESTING + "階層）を超えています"
+                        }
+                        stack[depth++] = character
+                    }
+                    '}', ']' -> {
+                        require(depth > 0) { "aumod.jsonの括弧構造が正しくありません" }
+                        val opening = stack[--depth]
+                        require(
+                            (opening == '{' && character == '}') ||
+                                (opening == '[' && character == ']')
+                        ) { "aumod.jsonの括弧構造が正しくありません" }
+                    }
+                }
+            }
+        }
+        require(!inString && depth == 0) { "aumod.jsonの文字列または括弧構造が閉じていません" }
+    }
+
+    private fun looksLikeExecutableSignature(bytes: ByteArray): Boolean {
+        fun startsWith(vararg signature: Int): Boolean =
+            bytes.size >= signature.size && signature.indices.all {
+                (bytes[it].toInt() and 0xff) == signature[it]
+            }
+
+        return startsWith(0x4d, 0x5a) ||
+            startsWith(0x7f, 0x45, 0x4c, 0x46) ||
+            startsWith(0x64, 0x65, 0x78, 0x0a) ||
+            startsWith(0xfe, 0xed, 0xfa, 0xce) ||
+            startsWith(0xce, 0xfa, 0xed, 0xfe) ||
+            startsWith(0xfe, 0xed, 0xfa, 0xcf) ||
+            startsWith(0xcf, 0xfa, 0xed, 0xfe) ||
+            startsWith(0xca, 0xfe, 0xba, 0xbe) ||
+            startsWith(0x00, 0x61, 0x73, 0x6d) ||
+            startsWith(0x50, 0x4b, 0x03, 0x04) ||
+            startsWith(0x52, 0x61, 0x72, 0x21) ||
+            startsWith(0x37, 0x7a, 0xbc, 0xaf) ||
+            startsWith(0x1f, 0x8b) ||
+            startsWith(0x23, 0x21)
+    }
+
+    private fun sha256File(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(32 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read > 0) digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().toHexString()
     }
 
     private fun ByteArray.toHexString(): String =
