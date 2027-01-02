@@ -484,7 +484,10 @@ class FusionCoreIntegration(private val context: Context) {
      * All DLLs are validated before any file is copied. The package is deployed into its own
      * BepInEx/plugins subfolder, which BepInEx scans recursively.
      */
-    suspend fun installManagedPackage(file: ImportedFile): String = withContext(Dispatchers.IO) {
+    suspend fun installManagedPackage(
+        file: ImportedFile,
+        analyzedMetadata: ModMetadata? = null
+    ): String = withContext(Dispatchers.IO) {
         val isAumod = file.fileType.equals("AUMOD", ignoreCase = true)
         require(file.fileType.equals("ZIP", ignoreCase = true) || isAumod) {
             "FusionCoreへのパッケージ導入はZIPまたはAUMODに対応しています"
@@ -512,7 +515,23 @@ class FusionCoreIntegration(private val context: Context) {
         } else null
 
         val currentGame = GameIntegration(context).checkInstalled()
-        val packageMetadata = ModAnalyzer(context).analyze(file)
+        val packageMetadata = analyzedMetadata ?: ModAnalyzer(context).analyze(file)
+        require(packageMetadata.fileId == file.id) {
+            "パッケージと解析結果のIDが一致しません"
+        }
+        aumodInspection?.let { inspection ->
+            val manifest = inspection.manifest
+            require(
+                packageMetadata.detectedFormat == "AUMOD Android MOD package" &&
+                    packageMetadata.modId == manifest.modId &&
+                    packageMetadata.modName == manifest.name &&
+                    packageMetadata.version == manifest.version &&
+                    packageMetadata.gameVersion == manifest.gameVersion &&
+                    packageMetadata.loader == "BepInEx Fusion"
+            ) {
+                "AUMODの解析記録と、導入直前に再検証したマニフェストが一致しません"
+            }
+        }
         val preflight = deploymentPreflight(
             file,
             packageMetadata,
