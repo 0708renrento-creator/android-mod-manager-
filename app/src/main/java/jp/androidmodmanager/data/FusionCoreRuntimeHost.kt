@@ -13,6 +13,7 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import dev.allofus.fusioncore.BootstrapActivity
 import dev.allofus.fusioncore.tools.RuntimeEvidence
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -153,6 +154,8 @@ class FusionCoreRuntimeHost(context: Context) {
                     )
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             RuntimeEvidence.recordCurrent(
                 "RUNTIME_LAUNCH_UNEXPECTED_ERROR",
