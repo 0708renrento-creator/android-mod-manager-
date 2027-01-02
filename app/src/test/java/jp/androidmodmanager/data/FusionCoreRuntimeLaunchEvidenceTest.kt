@@ -114,11 +114,11 @@ class FusionCoreRuntimeLaunchEvidenceTest {
         val failed = bootstrapEvents() +
             event("GAME_INSTRUMENTATION_INSTALLED", 10_300L) +
             event("FUSION_NATIVE_ROUTING_INSTALLING", 10_350L, "com.innersloth.spacemafia") +
+            event("FUSION_NATIVE_LIBRARY_LINK_FAILED", 10_375L, "il2cpp:ErrnoException") +
             event("FUSION_NATIVE_ROUTING_FAILED", 10_400L, "IllegalStateException:Cannot configure libraries")
-        assertEquals(
-            FusionCoreRuntimeEvidenceState.FUSION_NATIVE_ROUTING_FAILED,
-            analyze(failed, null, false).state
-        )
+        val report = analyze(failed, null, false)
+        assertEquals(FusionCoreRuntimeEvidenceState.FUSION_NATIVE_ROUTING_FAILED, report.state)
+        assertTrue(report.message.contains("il2cpp:ErrnoException"))
 
         val readyButGameAppMissing = bootstrapEvents() +
             event("GAME_INSTRUMENTATION_INSTALLED", 10_300L) +
