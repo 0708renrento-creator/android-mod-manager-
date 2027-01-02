@@ -25,7 +25,7 @@
     <application
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
-        android:label="Among Us MOD Manager (Phase 31)"
+        android:label="Among Us MOD Manager (Phase 32)"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
