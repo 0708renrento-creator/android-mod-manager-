@@ -720,7 +720,13 @@ class FusionCoreIntegration(private val context: Context) {
                         rootPath = packageName,
                         displayName = file.displayName,
                         files = managedFiles,
-                        modSnapshot = FusionCoreModSnapshot.fromMetadata(packageMetadata)
+                        modSnapshot = FusionCoreModSnapshot.fromMetadata(
+                            packageMetadata,
+                            aumodInspection?.manifest?.files
+                                ?.filter { it.role == "entrypoint" || it.role == "managed-library" }
+                                ?.map { it.path }
+                                .orEmpty()
+                        )
                     )
                 }
             } catch (error: Throwable) {
@@ -1078,12 +1084,13 @@ class FusionCoreIntegration(private val context: Context) {
         file: ImportedFile,
         metadata: ModMetadata,
         installedGameVersion: String?,
-        expectedArchiveHash: String
+        expectedArchiveHash: String,
+        declaredManagedDllNames: List<String> = emptyList()
     ): FusionCoreDeploymentPreflight {
         val candidateRoot = createPackageFolderName(file.displayName, expectedArchiveHash)
         val records = readManagedInstallRecords()
         val coexistence = coexistenceFor(
-            incoming = FusionCoreModSnapshot.fromMetadata(metadata),
+            incoming = FusionCoreModSnapshot.fromMetadata(metadata, declaredManagedDllNames),
             skipRootPath = candidateRoot,
             records = records,
             installedGameVersion = installedGameVersion
