@@ -173,13 +173,26 @@ object CompatibilityAnalyzer {
 
         val duplicateIdentityGroups = linkedMapOf<String, Pair<String, List<ModMetadata>>>()
         moduleMetadata
-            .flatMap { metadata -> metadata.identityAliases().map { alias -> alias to metadata } }
-            .groupBy({ it.first }, { it.second })
-            .forEach { (alias, matches) ->
+            .groupBy { metadata ->
+                val stableId = metadata.modId?.takeIf(String::isNotBlank)?.let(::normalizeName)
+                val fallbackName = metadata.modName?.takeIf(String::isNotBlank)?.let(::normalizeName)
+                when {
+                    !stableId.isNullOrBlank() -> "id:$stableId"
+                    !fallbackName.isNullOrBlank() -> "name:$fallbackName"
+                    else -> ""
+                }
+            }
+            .filterKeys(String::isNotBlank)
+            .forEach { (identityKey, matches) ->
                 val uniqueMatches = matches.distinctBy { it.fileId }
                 if (uniqueMatches.size > 1) {
                     val groupKey = uniqueMatches.map { it.fileId }.sorted().joinToString("|")
-                    duplicateIdentityGroups.putIfAbsent(groupKey, alias to uniqueMatches)
+                    val evidence = if (identityKey.startsWith("id:")) {
+                        uniqueMatches.first().modId.orEmpty()
+                    } else {
+                        uniqueMatches.first().modName.orEmpty()
+                    }
+                    duplicateIdentityGroups.putIfAbsent(groupKey, evidence to uniqueMatches)
                 }
             }
         duplicateIdentityGroups.values.forEach { (alias, matches) ->
