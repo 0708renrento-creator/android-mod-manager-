@@ -1,12 +1,14 @@
 package jp.androidmodmanager.data
 
 import android.content.Context
+import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
@@ -353,19 +355,23 @@ class FusionCoreIntegration(private val context: Context) {
                                 }
                             }
                             node.isDirectory -> {
-                                val children = runCatching {
-                                    node.listFiles().sortedBy { it.name.orEmpty().lowercase(Locale.ROOT) }
-                                }.getOrElse {
-                                    uninspectedFiles += "$relativePath（一覧を取得できません）"
-                                    emptyList()
-                                }
-                                children.forEach { child ->
+                                val remainingNodes = (MAX_ASSEMBLY_SCAN_NODES - visitedNodes).coerceAtLeast(0)
+                                val listing = runCatching { listChildrenBounded(node, remainingNodes) }
+                                    .getOrElse {
+                                        uninspectedFiles += "$relativePath（一覧を取得できません）"
+                                        null
+                                    }
+                                listing?.children?.forEach { child ->
                                     if (!scanTruncated) {
                                         val name = child.name.orEmpty()
                                         if (name.isNotBlank() && name != "." && name != ".." && '/' !in name && '\\' !in name) {
                                             visit(child, "$relativePath/$name", depth + 1)
                                         }
                                     }
+                                }
+                                if (listing?.truncated == true) {
+                                    scanTruncated = true
+                                    uninspectedFiles += "$relativePath（子項目数が走査上限を超えています）"
                                 }
                             }
                         }
@@ -1110,6 +1116,50 @@ class FusionCoreIntegration(private val context: Context) {
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    private data class BoundedChildDocuments(
+        val children: List<DocumentFile>,
+        val truncated: Boolean
+    )
+
+    private fun listChildrenBounded(
+        parent: DocumentFile,
+        maxChildren: Int
+    ): BoundedChildDocuments {
+        val documentId = DocumentsContract.getDocumentId(parent.uri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(parent.uri, documentId)
+        val args = Bundle().apply {
+            putInt(ContentResolver.QUERY_ARG_LIMIT, maxChildren + 1)
+            putStringArray(
+                ContentResolver.QUERY_ARG_SORT_COLUMNS,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            )
+            putInt(
+                ContentResolver.QUERY_ARG_SORT_DIRECTION,
+                ContentResolver.QUERY_SORT_DIRECTION_ASCENDING
+            )
+        }
+        val projection = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+        val cursor = context.contentResolver.query(childrenUri, projection, args, null)
+            ?: error("子フォルダー一覧を取得できません")
+        cursor.use { result ->
+            val idColumn = result.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val children = ArrayList<DocumentFile>(minOf(maxChildren, 256))
+            var rowsRead = 0
+            var truncated = false
+            while (result.moveToNext()) {
+                rowsRead++
+                if (rowsRead > maxChildren) {
+                    truncated = true
+                    break
+                }
+                val childId = result.getString(idColumn)
+                val childUri = DocumentsContract.buildDocumentUriUsingTree(parent.uri, childId)
+                DocumentFile.fromTreeUri(context, childUri)?.let(children::add)
+            }
+            return BoundedChildDocuments(children, truncated)
         }
     }
 

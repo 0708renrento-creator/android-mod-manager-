@@ -1139,7 +1139,7 @@ private fun ModManagementPage(
     fusionAssemblyLoading: Boolean,
     onInspectFusionAssemblies: () -> Unit
 ) {
-    val candidates = files.filter { it.fileType in setOf("DLL", "ZIP", "APK", "JSON", "XML", "ARCHIVE") }
+    val candidates = files.filter { it.fileType in setOf("DLL", "ZIP", "AUMOD", "APK", "JSON", "XML", "ARCHIVE") }
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)

@@ -9,6 +9,7 @@ import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
 
 data class AumodDependency(
     val id: String,
@@ -110,6 +111,7 @@ object AumodPackageInspector {
             }
         }
         val archiveHash = archiveDigest.digest().toHexString()
+        val centralDirectoryPaths = readCentralDirectoryPaths(file)
 
         val actualFiles = linkedMapOf<String, ActualFile>()
         val seenPaths = mutableSetOf<String>()
@@ -223,6 +225,10 @@ object AumodPackageInspector {
             throw IllegalArgumentException("AUMOD ZIPが破損しているか、正しいZIP形式ではありません", error)
         }
 
+        require(seenPaths == centralDirectoryPaths) {
+            "ZIP中央ディレクトリとローカルファイル項目が一致しません。AUMODが不完全な可能性があります"
+        }
+
         require(file.length() == initialArchiveSize && sha256File(file) == archiveHash) {
             "検証中にAUMODファイルが変更されました。もう一度取り込んでください"
         }
@@ -306,6 +312,26 @@ object AumodPackageInspector {
             entryAssemblySize = entryActual.sizeBytes,
             archiveSha256 = archiveHash
         )
+    }
+
+    private fun readCentralDirectoryPaths(file: File): Set<String> = try {
+        ZipFile(file).use { archive ->
+            val paths = linkedSetOf<String>()
+            val entries = archive.entries()
+            var count = 0
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                count++
+                require(count <= MAX_ENTRIES) { "AUMOD内の項目数が上限（256件）を超えています" }
+                val path = normalizePath(entry.name, entry.isDirectory)
+                require(paths.add(path.lowercase(Locale.ROOT))) {
+                    "ZIP中央ディレクトリに重複したパスがあります：" + path
+                }
+            }
+            paths
+        }
+    } catch (error: java.util.zip.ZipException) {
+        throw IllegalArgumentException("AUMOD ZIP中央ディレクトリが存在しないか、破損しています", error)
     }
 
     private fun parseManifest(bytes: ByteArray): AumodPackageManifest {

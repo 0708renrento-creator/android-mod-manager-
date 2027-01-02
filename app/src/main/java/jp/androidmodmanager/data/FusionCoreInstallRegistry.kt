@@ -211,7 +211,7 @@ internal object FusionCoreInstallRegistry {
             return value.takeIf(String::isNotBlank)
         }
         fun optionalArray(key: String): JSONArray {
-            if (!json.has(key) || json.isNull(key)) return JSONArray()
+            if (!json.has(key)) return JSONArray()
             return json.optJSONArray(key)
                 ?: throw IllegalArgumentException("管理記録の" + key + "配列形式が正しくありません")
         }

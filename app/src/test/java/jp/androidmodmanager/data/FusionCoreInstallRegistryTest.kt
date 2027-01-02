@@ -140,6 +140,33 @@ class FusionCoreInstallRegistryTest {
     }
 
     @Test
+    fun rejectsNullSnapshotArraysInsteadOfDroppingEvidence() {
+        val snapshot = FusionCoreModSnapshot(
+            modId = "sample.mod",
+            modName = "Sample",
+            version = "1.0.0",
+            gameVersion = "2026.1",
+            loader = "BepInEx",
+            dependenciesJson = "[]",
+            conflicts = listOf("OtherMod"),
+            dllNames = listOf("Plugin.dll")
+        )
+        val file = FusionCoreManagedFile("Owned/Plugin.dll", "a".repeat(64), 100L)
+        val encoded = FusionCoreInstallRegistry.encode(
+            FusionCoreInstallRegistry.merge(emptyList(), "Owned", "Sample.zip", listOf(file), 1L, snapshot)
+        )
+        listOf("conflicts", "dllNames").forEach { key ->
+            val root = JSONObject(encoded)
+            root.getJSONArray("installs")
+                .getJSONObject(0)
+                .getJSONObject("mod")
+                .put(key, JSONObject.NULL)
+            assertNull("Explicit null for " + key + " must be rejected",
+                FusionCoreInstallRegistry.decodeOrNull(root.toString()))
+        }
+    }
+
+    @Test
     fun readsLegacyVersionOneRecordsAndKeepsOwnershipInformation() {
         val legacyHash = "a".repeat(64)
         val legacy = """{"version":1,"installs":[{"rootPath":"OldMod","displayName":"OldMod.zip","installedAt":7,"files":[{"path":"OldMod/Plugin.dll","sha256":"$legacyHash","sizeBytes":10}]}]}"""

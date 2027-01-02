@@ -78,7 +78,7 @@ class FileRepository(
             val duplicate = dao.findByHash(hash)
             if (duplicate != null) {
                 tempFile.delete()
-                return@withContext duplicate
+                return@withContext preserveIncomingAumodClassification(duplicate, displayName)
             }
 
             check(tempFile.renameTo(finalFile)) { "ファイルを保存できませんでした" }
@@ -97,7 +97,9 @@ class FileRepository(
             } catch (error: Throwable) {
                 finalFile.delete()
                 val racedDuplicate = dao.findByHash(hash)
-                if (racedDuplicate != null) return@withContext racedDuplicate
+                if (racedDuplicate != null) {
+                    return@withContext preserveIncomingAumodClassification(racedDuplicate, displayName)
+                }
                 throw error
             }
             record
@@ -530,6 +532,21 @@ class FileRepository(
     private fun sanitizeDisplayName(value: String): String {
         val cleaned = value.replace(Regex("[\\p{Cntrl}/\\\\]"), "_").trim()
         return cleaned.take(180).ifBlank { "imported_file" }
+    }
+
+    private suspend fun preserveIncomingAumodClassification(
+        existing: ImportedFile,
+        incomingDisplayName: String
+    ): ImportedFile {
+        if (classifyFile(incomingDisplayName) != "AUMOD" || existing.fileType == "AUMOD") {
+            return existing
+        }
+        val updated = existing.copy(
+            displayName = sanitizeDisplayName(incomingDisplayName),
+            fileType = "AUMOD"
+        )
+        dao.update(updated)
+        return updated
     }
 
     private fun classifyFile(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {

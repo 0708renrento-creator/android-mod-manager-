@@ -200,6 +200,25 @@ class AumodPackageInspectorTest {
     }
 
     @Test
+    fun rejectsArchiveTruncatedBeforeTheCentralDirectory() {
+        val root = temporaryDirectory()
+        try {
+            val packageFile = createPackage(root)
+            val bytes = packageFile.readBytes()
+            val signature = byteArrayOf(0x50, 0x4b, 0x01, 0x02)
+            var offset = bytes.size - signature.size
+            while (offset >= 0 && !signature.indices.all { bytes[offset + it] == signature[it] }) {
+                offset--
+            }
+            assertTrue("ZIP central directory marker was not found", offset > 0)
+            packageFile.writeBytes(bytes.copyOf(offset))
+            assertRejected(packageFile, "中央ディレクトリ")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsUnknownFormatVersion() {
         val root = temporaryDirectory()
         try {

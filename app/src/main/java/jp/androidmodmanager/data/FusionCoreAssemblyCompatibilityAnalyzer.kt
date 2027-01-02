@@ -174,6 +174,25 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
         val typeGroups = availableTypes.groupBy {
             normalize(it.assemblyName) + "|" + normalize(it.type.fullName)
         }
+        data class IndexedAvailableType(
+            val available: AvailableType,
+            val methodNames: Set<String>,
+            val fieldNames: Set<String>,
+            val methodsByName: Map<String, List<AssemblyMethodDefinitionEvidence>>,
+            val fieldsByName: Map<String, List<AssemblyFieldDefinitionEvidence>>
+        )
+
+        val memberIndexByType = typeGroups.mapValues { (_, matching) ->
+            matching.map { available ->
+                IndexedAvailableType(
+                    available = available,
+                    methodNames = available.type.methodNames.toHashSet(),
+                    fieldNames = available.type.fieldNames.toHashSet(),
+                    methodsByName = available.type.methods.groupBy { it.name },
+                    fieldsByName = available.type.fields.groupBy { it.name }
+                )
+            }
+        }
         val scannedAssemblyNames = allAvailable.map { normalize(it.name) }.toSet()
         val apiFindings = mutableListOf<FusionCoreApiFinding>()
 
@@ -213,20 +232,21 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
                 if (isFrameworkReference(targetAssembly)) return@memberLoop
                 if (normalize(targetAssembly) !in scannedAssemblyNames) return@memberLoop
                 val key = normalize(targetAssembly) + "|" + normalize(member.declaringType)
-                val matchingTypes = typeGroups[key].orEmpty()
-                if (matchingTypes.isEmpty()) return@memberLoop
+                val indexedTypes = memberIndexByType[key].orEmpty()
+                if (indexedTypes.isEmpty()) return@memberLoop
+                val matchingTypes = indexedTypes.map { it.available }
 
-                val methodCandidates = matchingTypes.flatMap { available ->
-                    available.type.methods.filter { it.name == member.memberName }.map { available to it }
+                val methodCandidates = indexedTypes.flatMap { indexed ->
+                    indexed.methodsByName[member.memberName].orEmpty().map { indexed.available to it }
                 }
-                val fieldCandidates = matchingTypes.flatMap { available ->
-                    available.type.fields.filter { it.name == member.memberName }.map { available to it }
+                val fieldCandidates = indexedTypes.flatMap { indexed ->
+                    indexed.fieldsByName[member.memberName].orEmpty().map { indexed.available to it }
                 }
                 val memberExists = when (member.kind) {
                     AssemblyMemberKind.METHOD -> methodCandidates.isNotEmpty() ||
-                        matchingTypes.any { member.memberName in it.type.methodNames }
+                        indexedTypes.any { member.memberName in it.methodNames }
                     AssemblyMemberKind.FIELD -> fieldCandidates.isNotEmpty() ||
-                        matchingTypes.any { member.memberName in it.type.fieldNames }
+                        indexedTypes.any { member.memberName in it.fieldNames }
                 }
 
                 if (!memberExists && matchingTypes.all { it.apiSurfaceComplete }) {
