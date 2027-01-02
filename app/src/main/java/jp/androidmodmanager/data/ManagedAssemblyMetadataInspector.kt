@@ -352,7 +352,7 @@ object ManagedAssemblyMetadataInspector {
             val count = counts[table]
             if (count == 0) continue
             val schema = tableSchemas.getOrNull(table) ?: return null
-            val rowSize = rowSize(schema, counts, heapSizes) ?: return null
+            val rowSize = rowSize(schema, counts, heapSizes, table) ?: return null
             val bytesForTable = rowSize.toLong() * count
             if (rowSize <= 0 || dataCursor + bytesForTable > end) return null
             starts[table] = dataCursor.toInt()
@@ -362,7 +362,7 @@ object ManagedAssemblyMetadataInspector {
         return TableLayout(stream, counts, starts, sizes, heapSizes)
     }
 
-    private fun rowSize(schema: List<String>, counts: IntArray, heapSizes: Int): Int? {
+    private fun rowSize(schema: List<String>, counts: IntArray, heapSizes: Int, tableId: Int): Int? {
         var total = 0
         for (column in schema) {
             val size = when {
@@ -372,8 +372,13 @@ object ManagedAssemblyMetadataInspector {
                 column == "guid" -> heapIndexSize(heapSizes, 1)
                 column == "blob" -> heapIndexSize(heapSizes, 2)
                 column.startsWith("table:") -> {
-                    val table = column.substringAfter(':').toIntOrNull() ?: return null
-                    tableIndexSize(counts.getOrElse(table) { 0 })
+                    val schemaTable = column.substringAfter(':').toIntOrNull() ?: return null
+                    val actualTable = when {
+                        tableId == 2 && schemaTable == 4 && counts[3] > 0 -> 3
+                        tableId == 2 && schemaTable == 6 && counts[5] > 0 -> 5
+                        else -> schemaTable
+                    }
+                    tableIndexSize(counts.getOrElse(actualTable) { 0 })
                 }
                 column.startsWith("coded:") -> codedIndexSize(
                     column.substringAfter(':'), counts
@@ -652,9 +657,9 @@ object ManagedAssemblyMetadataInspector {
                 val fieldEnd = next?.firstField ?: (fieldCount + 1)
                 val methodEnd = next?.firstMethod ?: (methodCount + 1)
                 val fields = mapMemberRows(type.firstField, fieldEnd, 3, fieldPointerWidth, fieldCount)
-                    .mapNotNull(::readFieldName).distinct().take(MAX_MEMBERS_PER_TYPE)
+                    .mapNotNull(::readFieldName).distinct()
                 val methods = mapMemberRows(type.firstMethod, methodEnd, 5, methodPointerWidth, methodCount)
-                    .mapNotNull(::readMethodName).distinct().take(MAX_MEMBERS_PER_TYPE)
+                    .mapNotNull(::readMethodName).distinct()
                 add(
                     AssemblyTypeDefinitionEvidence(
                         fullName = type.fullName,
@@ -704,6 +709,7 @@ object ManagedAssemblyMetadataInspector {
                     }
                     else -> null
                 } ?: return@repeat
+                if (owner.first.isBlank()) return@repeat
                 add(
                     AssemblyMemberReferenceEvidence(
                         declaringType = owner.first,
@@ -924,7 +930,6 @@ object ManagedAssemblyMetadataInspector {
     private const val MAX_TYPE_DEFINITIONS = 5_000
     private const val MAX_TOTAL_METHOD_DEFINITIONS = 40_000
     private const val MAX_TOTAL_FIELD_DEFINITIONS = 40_000
-    private const val MAX_MEMBERS_PER_TYPE = 2_000
     private const val MAX_NESTED_TYPE_DEPTH = 8
     private const val FIELD_SIGNATURE_CALLING_CONVENTION = 0x06
     private const val MAX_FRAMEWORKS = 6
