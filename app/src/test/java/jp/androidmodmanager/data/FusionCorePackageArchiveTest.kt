@@ -52,6 +52,30 @@ class FusionCorePackageArchiveTest {
     }
 
     @Test
+    fun rejectsLocalEntriesWithoutZipCentralDirectory() {
+        val root = temporaryDirectory()
+        try {
+            val zip = createZip(root, listOf("SampleMod/Plugin.dll" to managedPe()))
+            val completeBytes = zip.readBytes()
+            val centralDirectoryOffset = (0..completeBytes.size - 4).firstOrNull { offset ->
+                completeBytes[offset].toInt() and 0xff == 0x50 &&
+                    completeBytes[offset + 1].toInt() and 0xff == 0x4b &&
+                    completeBytes[offset + 2].toInt() and 0xff == 0x01 &&
+                    completeBytes[offset + 3].toInt() and 0xff == 0x02
+            } ?: error("Test ZIP did not contain a central directory")
+            zip.writeBytes(completeBytes.copyOf(centralDirectoryOffset))
+
+            val workspace = File(root, "prepared")
+            val error = runCatching { FusionCorePackageArchive.prepare(zip, workspace) }.exceptionOrNull()
+
+            assertTrue(error is IllegalArgumentException)
+            assertFalse(workspace.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsZipTraversal() {
         val root = temporaryDirectory()
         try {
