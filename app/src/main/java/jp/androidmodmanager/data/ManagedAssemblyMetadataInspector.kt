@@ -272,7 +272,12 @@ object ManagedAssemblyMetadataInspector {
             tableLayout.rowCounts[6] <= MAX_TOTAL_METHOD_DEFINITIONS &&
             tableLayout.rowCounts[4] <= MAX_TOTAL_FIELD_DEFINITIONS &&
             tableLayout.rowCounts[10] <= MAX_MEMBER_REFERENCES &&
-            tableLayout.rowCounts[35] <= MAX_ASSEMBLY_REFERENCES
+            tableLayout.rowCounts[35] <= MAX_ASSEMBLY_REFERENCES &&
+            rawTypeReferences.size == tableLayout.rowCounts[1] &&
+            rawTypeDefinitions.size == tableLayout.rowCounts[2] &&
+            memberReferences.size == tableLayout.rowCounts[10] &&
+            rawTypeDefinitions.sumOf { it.methods.size } == tableLayout.rowCounts[6] &&
+            rawTypeDefinitions.sumOf { it.fields.size } == tableLayout.rowCounts[4]
 
         return ManagedAssemblyMetadataEvidence(
             targetFrameworkMonikers = targetFrameworks.distinct().take(MAX_FRAMEWORKS),
@@ -665,7 +670,7 @@ object ManagedAssemblyMetadataInspector {
             AssemblyFieldDefinitionEvidence(
                 name = name,
                 normalizedSignature = normalizeMemberSignature(
-                    rawSignature, AssemblyMemberKind.FIELD, typeReferences, rawTypes.map { it.fullName }
+                    rawSignature, AssemblyMemberKind.FIELD, typeReferences, rawTypes.map { it.fullName }, ownAssemblyName
                 ),
                 externallyVisible = (flags and 0x7) in setOf(4, 5, 6)
             )
@@ -687,7 +692,7 @@ object ManagedAssemblyMetadataInspector {
             AssemblyMethodDefinitionEvidence(
                 name = name,
                 normalizedSignature = normalizeMemberSignature(
-                    rawSignature, AssemblyMemberKind.METHOD, typeReferences, rawTypes.map { it.fullName }
+                    rawSignature, AssemblyMemberKind.METHOD, typeReferences, rawTypes.map { it.fullName }, ownAssemblyName
                 ),
                 externallyVisible = (flags and 0x7) in setOf(4, 5, 6)
             )
@@ -764,17 +769,13 @@ object ManagedAssemblyMetadataInspector {
                         memberName = name,
                         kind = kind,
                         normalizedSignature = normalizeMemberSignature(
-                            rawSignature, kind, typeReferences, typeDefinitions.map { it.fullName }
+                            rawSignature, kind, typeReferences, typeDefinitions.map { it.fullName }, ownAssemblyName
                         ),
                         signatureFingerprint = MessageDigest.getInstance("SHA-256").digest(rawSignature)
                             .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
                     )
                 )
             }
-        }.distinctBy {
-            normalizeMetadataName(it.assemblyName.orEmpty()) + "|" +
-                normalizeMetadataName(it.declaringType) + "|" +
-                it.kind.name + "|" + it.memberName + "|" + it.signatureFingerprint.orEmpty()
         }
     }
 
@@ -787,7 +788,8 @@ object ManagedAssemblyMetadataInspector {
         signature: ByteArray,
         kind: AssemblyMemberKind,
         typeReferences: List<AssemblyTypeReferenceEvidence>,
-        typeDefinitionNames: List<String>
+        typeDefinitionNames: List<String>,
+        ownAssemblyName: String?
     ): String? {
         var cursor = 0
 
@@ -801,9 +803,10 @@ object ManagedAssemblyMetadataInspector {
             val row = encoded ushr 2
             if (row <= 0) return null
             return when (encoded and 0x3) {
-                0 -> typeDefinitionNames.getOrNull(row - 1)?.takeIf(String::isNotBlank)?.let { "D:" + it }
-                1 -> typeReferences.getOrNull(row - 1)?.fullName
-                    ?.takeIf(String::isNotBlank)?.let { "R:" + it }
+                0 -> typeDefinitionNames.getOrNull(row - 1)?.takeIf(String::isNotBlank)
+                    ?.let { "A:" + ownAssemblyName.orEmpty() + "!" + it }
+                1 -> typeReferences.getOrNull(row - 1)?.takeIf { it.fullName.isNotBlank() }
+                    ?.let { "A:" + it.assemblyName.orEmpty() + "!" + it.fullName }
                 else -> null
             }
         }
