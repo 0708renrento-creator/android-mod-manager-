@@ -8,6 +8,8 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
+import java.util.zip.ZipException
 
 data class PreparedFusionPluginFile(
     val relativePath: String,
@@ -54,6 +56,7 @@ object FusionCorePackageArchive {
         require(zipFile.length() in 1L..MAX_ARCHIVE_BYTES) {
             "MOD ZIPのサイズが上限（512MB）を超えています"
         }
+        val centralDirectoryPaths = readCentralDirectoryPaths(zipFile)
         require(!workspace.exists() || workspace.deleteRecursively()) {
             "一時保存フォルダーを初期化できません"
         }
@@ -186,6 +189,9 @@ object FusionCorePackageArchive {
                 }
             }
 
+            require(seenPaths == centralDirectoryPaths) {
+                "ZIP中央ディレクトリとローカルファイル項目が一致しません。アーカイブが不完全か、破損している可能性があります"
+            }
             require(dllCount > 0) {
                 "ZIP内に管理対象DLLが見つかりません。Android対応のFusionCore/BepInExプラグインZIPを選択してください。"
             }
@@ -199,6 +205,34 @@ object FusionCorePackageArchive {
             workspace.deleteRecursively()
             throw error
         }
+    }
+
+    private fun readCentralDirectoryPaths(zipFile: File): Set<String> = try {
+        ZipFile(zipFile).use { archive ->
+            val paths = linkedSetOf<String>()
+            val entries = archive.entries()
+            var count = 0
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                count++
+                require(count <= MAX_ENTRIES) {
+                    "ZIP内の項目数が上限（2,000件）を超えています"
+                }
+                val relativePath = normalizeEntryPath(
+                    entry.name,
+                    entry.isDirectory || entry.name.endsWith("/") || entry.name.endsWith("\\")
+                )
+                require(paths.add(relativePath.lowercase(Locale.ROOT))) {
+                    "ZIP中央ディレクトリに同じパスまたは大文字・小文字だけが異なる重複項目があります：$relativePath"
+                }
+            }
+            paths
+        }
+    } catch (error: ZipException) {
+        throw IllegalArgumentException(
+            "ZIP中央ディレクトリが存在しないか、アーカイブが破損しています",
+            error
+        )
     }
 
     private fun normalizeEntryPath(rawName: String, isDirectory: Boolean): String {
