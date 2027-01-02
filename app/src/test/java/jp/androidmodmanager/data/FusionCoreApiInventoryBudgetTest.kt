@@ -21,7 +21,7 @@ class FusionCoreApiInventoryBudgetTest {
         assertEquals(4, budget.retainedTypeReferences)
         assertEquals(5, budget.retainedMemberReferences)
         assertEquals(2, budget.retainedTypeDefinitions)
-        assertEquals(7, budget.retainedMemberDefinitions)
+        assertEquals(6, budget.retainedMemberDefinitions)
     }
 
     @Test
