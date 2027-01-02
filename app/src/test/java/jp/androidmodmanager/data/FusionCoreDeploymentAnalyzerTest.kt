@@ -6,9 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FusionCoreDeploymentAnalyzerTest {
-    private fun file(id: String = "package") = ImportedFile(
+    private fun file(id: String = "package", displayName: String = "Example.zip") = ImportedFile(
         id = id,
-        displayName = "Example.zip",
+        displayName = displayName,
         storedPath = "/not-used",
         mimeType = null,
         sizeBytes = 100,
@@ -144,6 +144,24 @@ class FusionCoreDeploymentAnalyzerTest {
         )
         assertFalse(report.blocksInstallation)
         assertEquals(1, report.inspectedManagedModCount)
+    }
+
+    @Test
+    fun reportsSNRDirectFusionCoreCompatibilityAsUnknownNotCompatible() {
+        val report = FusionCoreDeploymentAnalyzer.assess(
+            file(displayName = "SuperNewRoles-v3.3.1.0_Steam.zip"),
+            metadata(
+                components = "Managed DLL: SuperNewRoles.dll\n" +
+                    "Possible MOD identity: SuperNewRoles (package DLL filename)\n" +
+                    "Assembly target framework: .NETCoreApp,Version=v6.0\n" +
+                    "Assembly reference: BepInEx.Unity.IL2CPP"
+            ),
+            "2026.1"
+        )
+        assertFalse(report.blocksInstallation)
+        assertEquals(CompatibilityState.UNKNOWN, report.state)
+        assertTrue(report.issues.any { it.title == "SNRのStarlightなし・FusionCore直接起動は未検証" })
+        assertTrue(report.issues.any { it.title == "DLL内部の実行環境情報を検出" })
     }
 
     @Test

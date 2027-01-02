@@ -111,6 +111,7 @@ object SourcePortabilityAnalyzer {
         val hasSNRIdentity = allText.contains("namespace supernewroles") ||
             normalizedPaths.any { it.endsWith("/supernewroles/main.cs") }
         val isSnr = hasSNRProject && (hasSNRAndroidFiles || hasSNRIdentity)
+        val hasStarlightSafetyValidation = allText.contains("starlight's android safety validation")
 
         val notes = buildList {
             if (isSnr) {
@@ -128,6 +129,10 @@ object SourcePortabilityAnalyzer {
                     add("Android専用AssetBundle / Java Bridgeが含まれています。PC用アセットをそのまま流用せず、Android版の同梱物を維持する必要があります。")
                 }
                 add("SNRのAndroidソースを検出したことは、今回のZIP自体がStarlight承認済みAndroid配布物であることを意味しません。")
+                if (hasStarlightSafetyValidation) {
+                    add("SNRのテストコードには、同一DLLがStarlightのAndroid安全性検査を通過する必要がある旨の記述があります。これはStarlight APIへの実行時依存やFusionCore互換性を証明しません。")
+                }
+                add("FusionCore向けの専用ビルド設定・実機検証記録は、このソース構成から確認できません。FusionCore側のBepInEx / IL2CPP参照に対する検証が別途必要です。")
             } else if (sourceEntries.isEmpty()) {
                 add("C#ソースとプロジェクトファイルがありません。コンパイル済みPC DLLだけから、Android向けの入力・ファイルパス・Harmony処理を完全に移植することはできません。")
             } else if (androidMarkers.isEmpty() && windowsMarkers.isNotEmpty()) {

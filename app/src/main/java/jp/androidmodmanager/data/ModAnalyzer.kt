@@ -48,10 +48,21 @@ class ModAnalyzer(private val context: Context) {
                 ?.forEach { components += "Declared conflict: " + it.take(MAX_FIELD_LENGTH) }
         }
 
+        fun absorbAssemblyEvidence(bytes: ByteArray) {
+            val evidence = ManagedAssemblyMetadataInspector.inspect(bytes)
+            evidence.targetFrameworkMonikers.forEach { components += "Assembly target framework: $it" }
+            evidence.referencedAssemblyNames.forEach { components += "Assembly reference: $it" }
+        }
+
         when (source.fileType) {
             "DLL" -> {
                 format = "Windows PE / DLL"
-                val pe = inspectPe(readPrefix(file, MAX_PE_BYTES))
+                val dllBytes = readPrefix(file, MAX_PE_BYTES)
+                val pe = inspectPe(dllBytes)
+                if (pe.isPe && pe.managed == true) absorbAssemblyEvidence(dllBytes)
+                if (source.displayName.equals("SuperNewRoles.dll", ignoreCase = true)) {
+                    components += "Possible MOD identity: SuperNewRoles (filename only)"
+                }
                 architecture = pe.architecture
                 managedAssembly = pe.managed
                 if (!pe.isPe) warnings += "有効なWindows PEヘッダーを確認できませんでした。拡張子だけではDLL形式を確定できません。"
@@ -100,6 +111,9 @@ class ModAnalyzer(private val context: Context) {
                             gameVersion == null || loader == null || modId == null ||
                             dependenciesJson == "[]" || components.none { it.startsWith("Declared conflict: ") }
                         val isManifest = needsMoreMetadata && baseName in JSON_MANIFEST_NAMES + XML_MANIFEST_NAMES
+                        if (baseName == "supernewroles.dll") {
+                            components += "Possible MOD identity: SuperNewRoles (package DLL filename)"
+                        }
                         val isDllCandidate = baseName.endsWith(".dll") &&
                             dllCandidatesInspected < MAX_DLLS_TO_INSPECT
                         if (isDllCandidate) dllCandidatesInspected++
@@ -157,7 +171,9 @@ class ModAnalyzer(private val context: Context) {
                             }
                         }
                         if (isDllCandidate && captured != null) {
-                            val pe = inspectPe(captured.toByteArray())
+                            val dllBytes = captured.toByteArray()
+                            val pe = inspectPe(dllBytes)
+                            if (pe.isPe && pe.managed == true) absorbAssemblyEvidence(dllBytes)
                             if (pe.isPe) {
                                 if (architecture == null) architecture = pe.architecture
                                 if (pe.managed == false) managedAssembly = false

@@ -224,3 +224,12 @@ This is metadata-based screening, not a guarantee that every plugin will load. S
 - No Room schema migration. Debug builds use the separate `.phase19` application ID, preserving earlier phase app data.
 
 A successful Chainloader log is not proof that every MOD feature works in-game. Actual gameplay testing on the target Android device and installed Among Us / FusionCore versions remains necessary. The runtime report only summarizes the available log evidence.
+
+
+## Phase 20 — SNR / FusionCore runtime evidence
+
+- Inspects a bounded prefix of managed DLLs for visible .NET target-framework monikers and known BepInEx / HarmonyX / Il2CppInterop / MonoMod assembly-reference strings. These are evidence strings only; they do not resolve assembly versions or prove compatibility.
+- Recognizes likely SuperNewRoles packages by source signature or DLL filename and reports the current evidence separately from a confirmed runtime result.
+- For SNR, explains that the official Android installation route is documented through Starlight. The checked SNR source targets .NET 6.0 and contains a Starlight Android safety-validation test comment; FusionCore's BepInEx Unity IL2CPP project targets .NET 10.0.
+- Does not automatically block SNR based only on a framework difference. A .NET 6.0 target alone does not prove incompatibility with a newer runtime; exact BepInEx / IL2CPP interop / HarmonyX / MonoMod API references and an actual FusionCore load test still need validation.
+- No Room schema migration. Debug builds use a separate phase20 application ID and preserve earlier phase app-private data.

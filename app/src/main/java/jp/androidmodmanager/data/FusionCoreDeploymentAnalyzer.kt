@@ -202,6 +202,41 @@ object FusionCoreDeploymentAnalyzer {
             )
         }
 
+        val assemblyFrameworks = components.filter {
+            it.startsWith("Assembly target framework:", ignoreCase = true)
+        }
+        val assemblyReferences = components.filter {
+            it.startsWith("Assembly reference:", ignoreCase = true)
+        }
+        if (assemblyFrameworks.isNotEmpty() || assemblyReferences.isNotEmpty()) {
+            unknown(
+                "DLL内部の実行環境情報を検出",
+                "DLLの限定範囲から.NETターゲットやBepInEx関連参照の文字列を検出しました。参照バージョン・メソッド互換性・実際のローダー解決までは確認できないため、実行可能判定には使えません。",
+                (assemblyFrameworks + assemblyReferences).take(12).joinToString("\n")
+            )
+        }
+
+        val snrEvidence = buildList {
+            components.filter { it.contains("SuperNewRoles", ignoreCase = true) }.forEach { add(it) }
+            metadata.warnings.lineSequence()
+                .filter { it.contains("SNR", ignoreCase = true) || it.contains("Starlight", ignoreCase = true) }
+                .take(8)
+                .forEach { add(it) }
+        }.distinct()
+        val isSuperNewRolesCandidate =
+            file.displayName.contains("SuperNewRoles", ignoreCase = true) ||
+                metadata.modName.orEmpty().contains("SuperNewRoles", ignoreCase = true) ||
+                metadata.modId.orEmpty().contains("SuperNewRoles", ignoreCase = true) ||
+                snrEvidence.isNotEmpty()
+        if (isSuperNewRolesCandidate) {
+            unknown(
+                "SNRのStarlightなし・FusionCore直接起動は未検証",
+                "SNR公式Android導入案内はStarlight経由の導入・起動を指定しています。確認したSNRソースは.NET 6.0を対象とし、FusionCoreのBepInEx Unity IL2CPP側は.NET 10.0を対象にした独自forkです。ターゲットの違いだけで動作不可とは断定できませんが、BepInEx / IL2CPP Interop / HarmonyX / MonoModの参照・API互換性を確認し、FusionCore上での実機ロード試験が必要です。現段階ではStarlightなしで起動できるとは判定しません。",
+                (snrEvidence + assemblyFrameworks + assemblyReferences).take(16).joinToString("\n")
+                    .ifBlank { file.displayName }
+            )
+        }
+
         val coexistence = FusionCoreCoexistenceAnalyzer.inspect(
             incoming = FusionCoreModSnapshot.fromMetadata(metadata),
             installed = installedMods,
