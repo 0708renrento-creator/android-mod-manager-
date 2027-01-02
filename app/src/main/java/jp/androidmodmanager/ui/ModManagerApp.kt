@@ -53,6 +53,7 @@ import jp.androidmodmanager.data.FusionCoreDeploymentPreflight
 import jp.androidmodmanager.data.FusionCoreInstalledPlugin
 import jp.androidmodmanager.data.FusionCoreStatus
 import jp.androidmodmanager.data.FusionCoreRuntimeReport
+import jp.androidmodmanager.data.FusionCoreAssemblyCompatibilityReport
 import jp.androidmodmanager.data.ImportedFile
 import jp.androidmodmanager.data.ModMetadata
 import jp.androidmodmanager.data.ModProfile
@@ -106,6 +107,25 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
     var fusionCorePluginsLoading by remember { mutableStateOf(false) }
     var fusionRuntimeReport by remember { mutableStateOf<FusionCoreRuntimeReport?>(null) }
     var fusionRuntimeLoading by remember { mutableStateOf(false) }
+    var fusionAssemblyReport by remember { mutableStateOf<FusionCoreAssemblyCompatibilityReport?>(null) }
+    var fusionAssemblyLoading by remember { mutableStateOf(false) }
+
+    val refreshFusionCoreAssemblies: () -> Unit = {
+        if (!fusionCoreStatus.storageRootConfigured) {
+            scope.launch { snackbar.showSnackbar("先にFusionCoreフォルダーを設定してください。") }
+        } else {
+            scope.launch {
+                fusionAssemblyLoading = true
+                try {
+                    fusionAssemblyReport = FusionCoreIntegration(context).inspectAssemblyCompatibility()
+                } catch (error: Exception) {
+                    snackbar.showSnackbar("DLL依存関係の照合に失敗しました：" + (error.message ?: "不明なエラー"))
+                } finally {
+                    fusionAssemblyLoading = false
+                }
+            }
+        }
+    }
 
     val refreshFusionCoreRuntime: () -> Unit = {
         if (!fusionCoreStatus.storageRootConfigured) {
@@ -469,7 +489,10 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                         onUninstallFusionPlugin = { pendingFusionUninstall = it },
                         fusionRuntimeReport = fusionRuntimeReport,
                         fusionRuntimeLoading = fusionRuntimeLoading,
-                        onInspectFusionRuntime = refreshFusionCoreRuntime
+                        onInspectFusionRuntime = refreshFusionCoreRuntime,
+                        fusionAssemblyReport = fusionAssemblyReport,
+                        fusionAssemblyLoading = fusionAssemblyLoading,
+                        onInspectFusionAssemblies = refreshFusionCoreAssemblies
                     )
                     Page.PROFILES -> ProfilesPage(
                         profiles = profiles,
@@ -1052,7 +1075,10 @@ private fun ModManagementPage(
     onUninstallFusionPlugin: (FusionCoreInstalledPlugin) -> Unit,
     fusionRuntimeReport: FusionCoreRuntimeReport?,
     fusionRuntimeLoading: Boolean,
-    onInspectFusionRuntime: () -> Unit
+    onInspectFusionRuntime: () -> Unit,
+    fusionAssemblyReport: FusionCoreAssemblyCompatibilityReport?,
+    fusionAssemblyLoading: Boolean,
+    onInspectFusionAssemblies: () -> Unit
 ) {
     val candidates = files.filter { it.fileType in setOf("DLL", "ZIP", "APK", "JSON", "XML", "ARCHIVE") }
     LazyColumn(
@@ -1090,6 +1116,14 @@ private fun ModManagementPage(
                 loading = fusionRuntimeLoading,
                 storageConfigured = fusionCoreStorageConfigured,
                 onInspect = onInspectFusionRuntime
+            )
+        }
+        item {
+            FusionCoreAssemblyCompatibilityCard(
+                report = fusionAssemblyReport,
+                loading = fusionAssemblyLoading,
+                storageConfigured = fusionCoreStorageConfigured,
+                onInspect = onInspectFusionAssemblies
             )
         }
         if (candidates.isEmpty()) {
@@ -1297,6 +1331,98 @@ private fun FusionCoreRuntimeReportCard(
                 }
             }
             Text("この結果は読み込まれたログの記録です。ゲーム内機能が正常に働くかどうかの最終確認には、実際のプレイテストが必要です。", color = muted, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun FusionCoreAssemblyCompatibilityCard(
+    report: FusionCoreAssemblyCompatibilityReport?,
+    loading: Boolean,
+    storageConfigured: Boolean,
+    onInspect: () -> Unit
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("FusionCore DLL依存関係照合", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("core・interop・plugins内のmanaged DLLを読み取り、Assembly名とバージョンを照合します。", color = muted, style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedButton(onClick = onInspect, enabled = storageConfigured && !loading) {
+                    Text(if (loading) "照合中…" else "DLLを照合")
+                }
+            }
+            when {
+                !storageConfigured -> Text(
+                    "先にホーム画面でFusionCoreフォルダーを指定してください。",
+                    color = Color(0xFFFFD58A),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text("FusionCoreのDLLメタデータを読み取り中…", color = muted, style = MaterialTheme.typography.bodySmall)
+                }
+                report == null -> Text(
+                    "まだ照合していません。「DLLを照合」を押すと、端末のFusionCoreフォルダーを読み取り専用で検査します。",
+                    color = muted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                else -> {
+                    val hasFindings = report.findings.isNotEmpty() || report.uninspectedFiles.isNotEmpty()
+                    Text(
+                        report.status,
+                        color = if (hasFindings) Color(0xFFFFD58A) else Color(0xFF7DD6C1),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(report.details, color = muted, style = MaterialTheme.typography.bodySmall)
+                    if (report.searchedFolders.isNotEmpty()) {
+                        Text("確認フォルダー：" + report.searchedFolders.joinToString(" / "), color = muted, style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (report.findings.isNotEmpty()) {
+                        HorizontalDivider(color = Color(0xFF2B3852))
+                        Text("依存関係の確認項目", fontWeight = FontWeight.SemiBold)
+                        report.findings.take(16).forEach { finding ->
+                            val label = when (finding.type) {
+                                jp.androidmodmanager.data.AssemblyDependencyFindingType.NOT_FOUND_IN_SCANNED_FOLDERS -> "未検出候補"
+                                jp.androidmodmanager.data.AssemblyDependencyFindingType.VERSION_MISMATCH -> "バージョン差"
+                                jp.androidmodmanager.data.AssemblyDependencyFindingType.DUPLICATE_ASSEMBLY_IDENTITY -> "同名DLLの複数バージョン"
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(label + "： " + finding.dependencyName, color = Color(0xFFFFD58A), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    finding.pluginFile + " · 要求 " + finding.requiredVersion +
+                                        " · 検出 " + finding.availableVersions.joinToString(" / ").ifBlank { "なし" },
+                                    color = muted,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Text(finding.note, color = muted, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (report.findings.size > 16) {
+                            Text("ほか " + (report.findings.size - 16) + "件の確認項目があります。", color = muted, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    if (report.uninspectedFiles.isNotEmpty()) {
+                        HorizontalDivider(color = Color(0xFF2B3852))
+                        Text("読み取り範囲外・解析できなかったDLL", color = Color(0xFFFFD58A), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                        report.uninspectedFiles.take(8).forEach { file ->
+                            Text("• " + file, color = muted, style = MaterialTheme.typography.labelSmall)
+                        }
+                        if (report.uninspectedFiles.size > 8) {
+                            Text("ほか " + (report.uninspectedFiles.size - 8) + "件", color = muted, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    report.scannedAt.let { timestamp ->
+                        Text("照合日時：" + DateFormat.getDateTimeInstance().format(Date(timestamp)), color = muted, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            Text(
+                "この機能はDLLを実行せずメタデータだけを読み取ります。未検出は欠落確定ではなく、バージョン一致もAPI互換性やゲーム内動作を保証しません。",
+                color = Color(0xFFFFD58A),
+                style = MaterialTheme.typography.labelSmall
+            )
         }
     }
 }
@@ -1607,7 +1733,7 @@ private fun SettingsPage(fileCount: Int) {
         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Among Us MOD Manager")
-                Text("Version 0.20.0 · Phase 20", color = muted)
+                Text("Version 0.22.0 · Phase 22", color = muted)
                 Text("保存ファイル：" + fileCount + "件", color = muted)
                 HorizontalDivider(color = Color(0xFF2B3852))
                 Text("保存先：このアプリ専用の内部ストレージ", color = muted, style = MaterialTheme.typography.bodySmall)
