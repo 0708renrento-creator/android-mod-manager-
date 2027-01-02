@@ -660,7 +660,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                         append(issue.evidence)
                     }
                 }
-                append("\n\nこの診断は静的な事前確認です。ゲーム内での動作やFusionCore側の承認を保証しません。導入したDLLはゲーム起動時に実行されます。")
+                append("\n\nAUMODの場合は、導入直前にもマニフェスト・全payloadのSHA-256・DLL一覧を再検証します。この診断は静的な事前確認であり、ゲーム内動作やFusionCore側の承認は保証しません。導入したDLLはゲーム起動時に実行されます。")
             }
             AlertDialog(
                 onDismissRequest = { pendingFusionPackage = null },
@@ -676,7 +676,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                                     snackbar.showSnackbar(result)
                                     refreshFusionCorePlugins()
                                 } catch (error: Exception) {
-                                    snackbar.showSnackbar("ZIP導入に失敗しました：" + (error.message ?: "不明なエラー"))
+                                    snackbar.showSnackbar("パッケージ導入に失敗しました：" + (error.message ?: "不明なエラー"))
                                 }
                             }
                         },
@@ -849,7 +849,7 @@ private fun HomePage(
                     FeatureLine("APK / DLL / JSON / XMLの分類と解析")
                     FeatureLine("ファイル一覧・検索・削除")
                     FeatureLine("Among Us・Starlight・FusionCoreのインストール検出と起動")
-                    FeatureLine("FusionCoreの保存先選択・DLL / ZIP導入・SHA-256検証")
+                    FeatureLine("FusionCoreの保存先選択・DLL / ZIP / AUMOD導入・SHA-256検証")
                     FeatureLine("MODファイルのプラットフォーム注意表示")
                     FeatureLine("依存MOD・ローダー・ゲーム版の静的診断")
                     FeatureLine("端末内の不足依存・連鎖依存を検出")
@@ -1142,11 +1142,11 @@ private fun FileCard(
                     Text("FusionCoreへ導入")
                 }
             }
-            if (file.fileType == "ZIP") {
+            if (file.fileType == "ZIP" || file.fileType == "AUMOD") {
                 OutlinedButton(onClick = onInstallPackageToFusionCore, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("ZIPをFusionCoreへ導入")
+                    Text(if (file.fileType == "AUMOD") "AUMODをFusionCoreへ導入" else "ZIPをFusionCoreへ導入")
                 }
             }
         }
@@ -1908,7 +1908,7 @@ private fun SettingsPage(fileCount: Int) {
                 Text("ファイルの取り込みと書き出しにはAndroid標準のファイル選択機能を使います。", color = muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Text("プロファイル・バックアップ、GitHubリリース管理、依存関係診断、Starlight公開カタログ連携、FusionCoreへのDLL / ZIP導入、内蔵ランタイムのビルド統合に対応しました。内蔵ランタイムとMODの実機動作はまだ未確認です。", color = muted)
+        Text("プロファイル・バックアップ、GitHubリリース管理、依存関係診断、Starlight公開カタログ連携、FusionCoreへのDLL / ZIP / AUMOD導入、内蔵ランタイムのビルド統合に対応しました。内蔵ランタイムとMODの実機動作はまだ未確認です。", color = muted)
     }
 }
 
