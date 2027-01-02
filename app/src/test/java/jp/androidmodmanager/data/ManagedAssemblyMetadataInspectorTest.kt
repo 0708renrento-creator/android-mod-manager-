@@ -54,6 +54,14 @@ class ManagedAssemblyMetadataInspectorTest {
     }
 
     @Test
+    fun readsPInvokeMethodAttributesWithoutExecutingTheAssembly() {
+        val evidence = ManagedAssemblyMetadataInspector.inspect(buildManagedPe(pinvokeMethod = true))
+
+        assertTrue(evidence.metadataParsed)
+        assertEquals(1, evidence.pinvokeMethodCount)
+    }
+
+    @Test
     fun stringFallbackIsExplicitlyNotTreatedAsAssemblyMetadata() {
         val bytes = ("metadata .NETCoreApp,Version=v6.0 " +
             "BepInEx.Unity.IL2CPP HarmonyX MonoMod.RuntimeDetour")
@@ -96,7 +104,7 @@ class ManagedAssemblyMetadataInspectorTest {
         assertTrue(evidence.assemblyReferences.isEmpty())
     }
 
-    private fun buildManagedPe(): ByteArray {
+    private fun buildManagedPe(pinvokeMethod: Boolean = false): ByteArray {
         val strings = ByteArrayOutputStream().apply { write(0) }
         fun addString(value: String): Int {
             val index = strings.size()
@@ -192,7 +200,7 @@ class ManagedAssemblyMetadataInspectorTest {
             writeU16(1)
 
             // MethodDef rows for Sample.Api.Greeter
-            writeMethodDef(greeterCtorName, methodSignatureIndex)
+            writeMethodDef(greeterCtorName, methodSignatureIndex, if (pinvokeMethod) 0x2006 else 0x0006)
             writeMethodDef(initializeName, methodSignatureIndex)
 
             // MemberRef rows: TFA::.ctor, Greeter::.ctor, Greeter.Initialize, Greeter.MissingMethod
@@ -265,10 +273,14 @@ class ManagedAssemblyMetadataInspectorTest {
         return image
     }
 
-    private fun ByteArrayOutputStream.writeMethodDef(nameIndex: Int, signatureIndex: Int) {
+    private fun ByteArrayOutputStream.writeMethodDef(
+        nameIndex: Int,
+        signatureIndex: Int,
+        flags: Int = 0x0006
+    ) {
         writeU32(0) // RVA
         writeU16(0) // ImplFlags
-        writeU16(0x0006) // Public method
+        writeU16(flags) // MethodAttributes
         writeU16(nameIndex)
         writeU16(signatureIndex)
         writeU16(1) // ParamList
