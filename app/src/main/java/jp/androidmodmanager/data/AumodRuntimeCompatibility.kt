@@ -24,4 +24,28 @@ internal object FusionCorePackageIdentity {
         }
         return "mod-$normalized"
     }
+
+    /**
+     * Reproduces the pre-Phase-31 package folder name so existing installs can be
+     * recognized without moving, overwriting, or silently duplicating their files.
+     */
+    fun legacyRootPath(displayName: String, archiveSha256: String): String {
+        val normalized = archiveSha256.lowercase(Locale.ROOT)
+        require(normalized.matches(Regex("[a-f0-9]{64}"))) {
+            "MODパッケージのSHA-256が正しくありません"
+        }
+        val base = displayName.substringBeforeLast('.')
+            .map { character ->
+                if (character.isLetterOrDigit() || character == '.' || character == '_' || character == '-') {
+                    character
+                } else {
+                    '_'
+                }
+            }
+            .joinToString("")
+            .take(64)
+            .trim('_')
+            .ifBlank { "AndroidMod" }
+        return base + "-" + normalized.take(8)
+    }
 }
