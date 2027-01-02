@@ -272,7 +272,7 @@ public final class GameRuntime {
                 Log.e("GameRuntime", "Host application package is not initialized; leaving activity intent unchanged");
                 return intent;
             }
-            Intent wrapped = InstrumentationHooks.getInjectedIntent(intent);
+            Intent wrapped = InstrumentationHooks.getInjectedIntent(intent, hostPackage);
             wrapped.setComponent(new android.content.ComponentName(
                     hostPackage,
                     dev.allofus.fusioncore.SecondaryStubActivity.class.getName()));
