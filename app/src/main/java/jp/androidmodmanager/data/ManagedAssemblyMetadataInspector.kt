@@ -670,7 +670,7 @@ object ManagedAssemblyMetadataInspector {
             val name = readHeapString(bytes, strings, nameIndex).take(MAX_NAME_LENGTH)
             if (name.isBlank()) return null
             val rawSignature = readHeapBlob(bytes, blobs, signatureIndex) ?: return null
-            AssemblyFieldDefinitionEvidence(
+            return AssemblyFieldDefinitionEvidence(
                 name = name,
                 normalizedSignature = normalizeMemberSignature(
                     rawSignature, AssemblyMemberKind.FIELD, typeReferences, rawTypes.map { it.fullName }, ownAssemblyName
@@ -692,7 +692,7 @@ object ManagedAssemblyMetadataInspector {
             val name = readHeapString(bytes, strings, nameIndex).take(MAX_NAME_LENGTH)
             if (name.isBlank()) return null
             val rawSignature = readHeapBlob(bytes, blobs, signatureIndex) ?: return null
-            AssemblyMethodDefinitionEvidence(
+            return AssemblyMethodDefinitionEvidence(
                 name = name,
                 normalizedSignature = normalizeMemberSignature(
                     rawSignature, AssemblyMemberKind.METHOD, typeReferences, rawTypes.map { it.fullName }, ownAssemblyName
