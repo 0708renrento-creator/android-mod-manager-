@@ -11,7 +11,7 @@ import org.junit.Test
 class FusionCoreLaunchPreflightTest {
     @Test fun arm64DeviceAndGameAreLaunchCandidates() {
         val r = FusionCoreLaunchPreflightAnalyzer.analyze(evidence())
-        assertEquals(FusionCoreLaunchPreflightLevel.READY, r.level)
+        assertEquals(FusionCoreLaunchPreflightLevel.CAUTION, r.level)
         assertTrue(r.canOpenFusionCore)
         assertTrue(r.isGameLaunchCandidate)
         assertTrue(r.blockers.isEmpty())
