@@ -255,7 +255,8 @@ object ManagedAssemblyMetadataInspector {
             tableLayout.rowCounts[2] in 1..MAX_TYPE_DEFINITIONS &&
             tableLayout.rowCounts[6] <= MAX_TOTAL_METHOD_DEFINITIONS &&
             tableLayout.rowCounts[4] <= MAX_TOTAL_FIELD_DEFINITIONS &&
-            tableLayout.rowCounts[10] <= MAX_MEMBER_REFERENCES
+            tableLayout.rowCounts[10] <= MAX_MEMBER_REFERENCES &&
+            tableLayout.rowCounts[35] <= MAX_ASSEMBLY_REFERENCES
 
         return ManagedAssemblyMetadataEvidence(
             targetFrameworkMonikers = targetFrameworks.distinct().take(MAX_FRAMEWORKS),
