@@ -40,6 +40,36 @@ class DependencyGraphBuilderTest {
     )
 
     @Test
+    fun verifiedAumodCanSatisfyAnotherPackagesDependency() {
+        val main = file("main-mod", "ZIP")
+        val aumod = file("shared-core", "AUMOD")
+        val graph = DependencyGraphBuilder.build(
+            files = listOf(main, aumod),
+            analyses = listOf(
+                metadata(
+                    fileId = main.id,
+                    name = "Main MOD",
+                    dependencies = """[{"name":"shared-core","version":">=1.0.0"}]""",
+                    format = "ZIP archive"
+                ),
+                metadata(
+                    fileId = aumod.id,
+                    name = "Shared Core",
+                    format = "AUMOD Android MOD package"
+                )
+            ),
+            selectedFileIds = setOf(main.id)
+        )
+
+        assertEquals(1, graph.edges.size)
+        assertEquals("file:main-mod", graph.edges.single().fromNodeId)
+        assertEquals("file:shared-core", graph.edges.single().toNodeId)
+        assertTrue(graph.nodes.any {
+            it.fileId == "shared-core" && it.status == DependencyGraphStatus.AVAILABLE_LOCALLY
+        })
+    }
+
+    @Test
     fun selectedAumodCreatesDependencyGraphEdges() {
         val aumod = file("mobile-mod", "AUMOD")
         val core = file("shared-core", "ZIP")
