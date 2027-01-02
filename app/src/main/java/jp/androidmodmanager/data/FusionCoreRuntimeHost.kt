@@ -171,9 +171,8 @@ class FusionCoreRuntimeHost(context: Context) {
         return try {
             val manager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
                 ?: return true
-            val processNames = manager.runningAppProcesses
-                ?.mapNotNull { it.processName }
-                .orEmpty()
+            val runningProcesses = manager.runningAppProcesses ?: return true
+            val processNames = runningProcesses.mapNotNull { it.processName }
             FusionCoreRuntimeProcessIdentity.isRunning(appContext.packageName, processNames)
         } catch (error: Exception) {
             RuntimeEvidence.recordCurrent(
