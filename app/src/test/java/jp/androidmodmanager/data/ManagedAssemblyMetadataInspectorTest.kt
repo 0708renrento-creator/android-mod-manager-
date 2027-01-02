@@ -236,12 +236,15 @@ class ManagedAssemblyMetadataInspectorTest {
             headers.write(name.toByteArray(StandardCharsets.US_ASCII))
             headers.write(0)
             while (headers.size() % 4 != 0) headers.write(0)
-            dataOffset += data.size
+            dataOffset += aligned4(data.size)
         }
         return ByteArrayOutputStream().apply {
             write(prefix)
             write(headers.toByteArray())
-            streams.forEach { write(it.second) }
+            streams.forEach {
+                write(it.second)
+                while (size() % 4 != 0) write(0)
+            }
         }.toByteArray()
     }
 
