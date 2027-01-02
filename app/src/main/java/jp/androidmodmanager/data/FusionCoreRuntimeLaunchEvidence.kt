@@ -9,6 +9,7 @@ internal enum class FusionCoreRuntimeEvidenceState {
     BOOTSTRAP_FAILED_AT_PHASE,
     GAME_CONTEXT_PREPARATION_FAILED,
     GAME_ACTIVITY_HOOK_INSTALL_FAILED,
+    FUSION_NATIVE_ROUTING_FAILED,
     FUSION_NATIVE_INITIALIZATION_INCOMPLETE,
     GAME_APPLICATION_INITIALIZATION_FAILED,
     GAME_ACTIVITY_INSTANTIATION_FAILED,
@@ -154,6 +155,17 @@ internal object FusionCoreRuntimeLaunchEvidenceAnalyzer {
                 sessionEvents.size
             )
         }
+        val nativeRoutingFailure = first("FUSION_NATIVE_ROUTING_FAILED")
+        if (nativeRoutingFailure != null) {
+            return result(
+                FusionCoreRuntimeEvidenceState.FUSION_NATIVE_ROUTING_FAILED,
+                "FusionCoreのNative Library routingを設定できませんでした（${nativeRoutingFailure.detail}）。symlink・native-overrides・Androidのhidden API制限を確認してください。",
+                request.sessionId,
+                sessionEvents.size
+            )
+        }
+        val nativeRoutingReady = first("FUSION_NATIVE_ROUTING_READY") != null
+
         val appFailure = first("GAME_APPLICATION_INITIALIZATION_FAILED")
         if (appFailure != null) {
             return result(
@@ -166,10 +178,10 @@ internal object FusionCoreRuntimeLaunchEvidenceAnalyzer {
         val hookInstalled = first("GAME_INSTRUMENTATION_INSTALLED") != null
         val applicationInitialized = first("GAME_APPLICATION_INITIALIZED") != null ||
             first("GAME_APPLICATION_CLASS_MISSING") != null
-        if (hookInstalled && !applicationInitialized) {
+        if (hookInstalled && !applicationInitialized && !nativeRoutingReady) {
             return result(
                 FusionCoreRuntimeEvidenceState.FUSION_NATIVE_INITIALIZATION_INCOMPLETE,
-                "Activityフックの登録後、FusionCoreのNative Library routing / CoreCLR初期化を通過した記録がありません。Bootstrap内のライブラリ準備段階を確認してください。",
+                "Activityフックの登録後、FusionCoreのNative Library routingが完了した記録がありません。Bootstrap内のライブラリ準備段階を確認してください。",
                 request.sessionId,
                 sessionEvents.size
             )
