@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 30
+# Among Us MOD Manager (Android) — Phase 31
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -372,4 +372,18 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 - Preserves existing MOD files, profiles, backups, install ownership records, and Room schema. Debug app ID is `jp.androidmodmanager.phase30`; app-private settings do not automatically migrate from earlier phase apps.
 - FusionCore is GPL-3.0. See [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md) before redistributing a combined APK.
 
-**Phase 30 verification boundary:** even after CI passes, the build alone does not prove an Android device can start the embedded Bootstrap, initialize IL2CPP/CoreCLR, complete BepInEx Chainloader, or load a gameplay MOD. AUMOD installation and a runtime API handshake are later work.
+**Phase 31 verification boundary:** the AUMOD install path validates the manifest and every declared payload, stages the package, matches the staged file set and managed DLL set to the manifest, and deploys through the existing verified FusionCore/BepInEx package installer with ownership records and rollback on failure. This does not prove that the entry assembly is a BepInEx IL2CPP plugin, that Chainloader discovers it, or that it works in-game. The runtime API handshake is not yet implemented; physical-device Bootstrap, IL2CPP/CoreCLR, Chainloader and gameplay tests remain required.
+
+### Phase 31 — AUMOD payload deployment through the embedded FusionCore runtime
+
+- Adds a user-confirmed install action for imported `.aumod` packages.
+- Revalidates the AUMOD manifest, exact Android / Among Us target, runtime declaration, ARM64 ABI, entry assembly and every declared payload SHA-256 before installation.
+- Uses the existing bounded ZIP staging pipeline, then compares the staged payload path set against the manifest and compares the staged managed DLL path set against the declared `entrypoint` and `managed-library` roles.
+- Deploys the verified files into a dedicated subfolder under `FusionCore/com.innersloth.spacemafia/BepInEx/plugins`, preserving relative asset/config paths.
+- Performs destination SHA-256 checks, records ownership only for files created by the manager, refuses to overwrite conflicting existing files, and removes newly created files/directories if installation fails.
+- Reruns the install preflight at confirmation time and ensures the analyzed manifest identity and loader match the manifest inspected immediately before deployment.
+- Keeps ZIP and standalone DLL workflows available; the AUMOD action is added alongside them.
+- Adds regression tests for AUMOD preflight acceptance as UNKNOWN (not runtime-compatible) and explicit rejection of AUMOD declared for a different loader.
+- Debug build uses `jp.androidmodmanager.phase31`; Phase 30 and earlier apps remain side by side. App-private settings and imported-file databases are not automatically migrated.
+
+**Phase 31 limitation:** AUMOD is now deployable into the embedded BepInEx plugins directory, but there is no independent AUMOD runtime handshake yet. Static checks do not verify the entry assembly's BepInEx plugin type, Chainloader discovery, IL2CPP API compatibility, or gameplay behavior. Only a physical Android device launch and loader/game logs can establish those results. Do not treat a successful copy as a successful MOD load.
