@@ -22,7 +22,7 @@ class ManagedAssemblyMetadataInspectorTest {
             evidence.referencedAssemblyNames
         )
         assertEquals(
-            listOf("2.0.0.0", "2.5.0.0", "6.0.0.0"),
+            listOf("2.0.0.0", "2.5.0.0", "6.0.0.0", "1.0.0.0"),
             evidence.assemblyReferences.map { it.version }
         )
         val fullPublicKey = ByteArray(64) { (it + 1).toByte() }
