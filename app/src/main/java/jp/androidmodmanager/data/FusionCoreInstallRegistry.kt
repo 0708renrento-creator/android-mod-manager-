@@ -170,4 +170,5 @@ internal object FusionCoreInstallRegistry {
             }
             decoded
         }.getOrNull()
-    }}
+    }
+}
