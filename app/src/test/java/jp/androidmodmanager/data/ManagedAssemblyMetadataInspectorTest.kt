@@ -33,6 +33,17 @@ class ManagedAssemblyMetadataInspectorTest {
         assertEquals(16, evidence.assemblyReferences.first().publicKeyOrToken?.length)
         assertEquals(null, evidence.assemblyReferences.last().publicKeyOrToken)
         assertTrue(evidence.assemblyReferences.all { it.culture == "neutral" })
+        assertTrue(evidence.typeReferences.any {
+            it.fullName == "Sample.Api.Greeter" && it.assemblyName == "BepInEx.Unity.IL2CPP"
+        })
+        val greeter = evidence.typeDefinitions.first { it.fullName == "Sample.Api.Greeter" }
+        assertEquals(setOf(".ctor", "Initialize"), greeter.methodNames.toSet())
+        assertEquals(
+            listOf(".ctor", ".ctor", "Initialize", "MissingMethod"),
+            evidence.memberReferences.map { it.memberName }
+        )
+        assertTrue(evidence.memberReferences.all { it.declaringType == "Sample.Api.Greeter" ||
+            it.declaringType == "System.Runtime.Versioning.TargetFrameworkAttribute" })
     }
 
     @Test
@@ -94,6 +105,12 @@ class ManagedAssemblyMetadataInspectorTest {
         val assemblyName = addString("SuperNewRoles")
         val bepinexName = addString("BepInEx.Unity.IL2CPP")
         val harmonyName = addString("HarmonyX")
+        val greeterName = addString("Greeter")
+        val sampleNamespace = addString("Sample.Api")
+        val moduleTypeName = addString("<Module>")
+        val greeterCtorName = addString(".ctor")
+        val initializeName = addString("Initialize")
+        val missingMethodName = addString("MissingMethod")
 
         val targetFramework = ".NETCoreApp,Version=v6.0".toByteArray(StandardCharsets.UTF_8)
         val attributeBlob = ByteArrayOutputStream().apply {
@@ -112,6 +129,10 @@ class ManagedAssemblyMetadataInspectorTest {
         val publicKeyBlobIndex = blobs.size()
         blobs.writeCompressed(fullPublicKey.size)
         blobs.write(fullPublicKey)
+        val methodSignature = byteArrayOf(0x00, 0x00, 0x01)
+        val methodSignatureIndex = blobs.size()
+        blobs.writeCompressed(methodSignature.size)
+        blobs.write(methodSignature)
 
         val tables = ByteArrayOutputStream().apply {
             writeU32(0) // Reserved
@@ -120,12 +141,14 @@ class ManagedAssemblyMetadataInspectorTest {
             write(0)    // HeapSizes: all indexes are 2 bytes
             write(1)    // Reserved byte
             var validMask = 0L
-            listOf(0, 1, 10, 12, 32, 35).forEach { validMask = validMask or (1L shl it) }
+            listOf(0, 1, 2, 6, 10, 12, 32, 35).forEach { validMask = validMask or (1L shl it) }
             writeU64(validMask)
             writeU64(0) // Sorted mask
             writeU32(1) // Module
-            writeU32(1) // TypeRef
-            writeU32(1) // MemberRef
+            writeU32(2) // TypeRef
+            writeU32(2) // TypeDef
+            writeU32(2) // MethodDef
+            writeU32(4) // MemberRef
             writeU32(1) // CustomAttribute
             writeU32(1) // Assembly
             writeU32(2) // AssemblyRef
@@ -141,11 +164,38 @@ class ManagedAssemblyMetadataInspectorTest {
             writeU16(0)
             writeU16(typeName)
             writeU16(typeNamespace)
+            // TypeRef row: Sample.Api.Greeter from AssemblyRef row 1 (BepInEx)
+            writeU16((1 shl 2) or 2)
+            writeU16(greeterName)
+            writeU16(sampleNamespace)
 
-            // MemberRef row: TargetFrameworkAttribute::.ctor
+            // TypeDef rows: <Module> and Sample.Api.Greeter
+            writeU32(0)
+            writeU16(moduleTypeName)
+            writeU16(0)
+            writeU16(0)
+            writeU16(1)
+            writeU16(1)
+            writeU32(0x00000001)
+            writeU16(greeterName)
+            writeU16(sampleNamespace)
+            writeU16(0)
+            writeU16(1)
+            writeU16(1)
+
+            // MethodDef rows for Sample.Api.Greeter
+            writeMethodDef(greeterCtorName, methodSignatureIndex)
+            writeMethodDef(initializeName, methodSignatureIndex)
+
+            // MemberRef rows: TFA::.ctor, Greeter::.ctor, Greeter.Initialize, Greeter.MissingMethod
             writeU16((1 shl 3) or 1)
             writeU16(constructorName)
-            writeU16(0)
+            writeU16(methodSignatureIndex)
+            repeat(3) { index ->
+                writeU16((2 shl 3) or 1)
+                writeU16(listOf(greeterCtorName, initializeName, missingMethodName)[index])
+                writeU16(methodSignatureIndex)
+            }
 
             // CustomAttribute row: assembly-level TargetFrameworkAttribute
             writeU16((1 shl 5) or 14)
@@ -204,6 +254,15 @@ class ManagedAssemblyMetadataInspectorTest {
         putU32(image, 0x20c, metadata.size)
         metadata.copyInto(image, destinationOffset = 0x300)
         return image
+    }
+
+    private fun ByteArrayOutputStream.writeMethodDef(nameIndex: Int, signatureIndex: Int) {
+        writeU32(0) // RVA
+        writeU16(0) // ImplFlags
+        writeU16(0x0006) // Public method
+        writeU16(nameIndex)
+        writeU16(signatureIndex)
+        writeU16(1) // ParamList
     }
 
     private fun ByteArrayOutputStream.writeAssemblyRef(
