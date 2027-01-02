@@ -14,14 +14,22 @@ import dev.allofus.fusioncore.tools.RuntimeEvidence
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class FusionCoreRuntimeLaunchResult {
     STARTED,
+    ALREADY_LAUNCHING,
     GAME_NOT_INSTALLED,
     DEVICE_ABI_UNSUPPORTED,
     GAME_ABI_NOT_SUPPORTED,
     GAME_ABI_SCAN_UNKNOWN,
     STORAGE_PERMISSION_REQUIRED,
+    STORAGE_NOT_MOUNTED,
+    STORAGE_NOT_WRITABLE,
+    APP_STORAGE_NOT_WRITABLE,
+    STORAGE_ASSET_SIZE_UNKNOWN,
+    EXTERNAL_SPACE_INSUFFICIENT,
+    APP_SPACE_INSUFFICIENT,
     LAUNCH_FAILED
 }
 
@@ -33,59 +41,115 @@ enum class FusionCoreRuntimeLaunchResult {
 class FusionCoreRuntimeHost(context: Context) {
     private val appContext = context.applicationContext
 
-    suspend fun launchAmongUs(): FusionCoreRuntimeLaunchResult = withContext(Dispatchers.IO) {
-        val sessionId = UUID.randomUUID().toString()
-        RuntimeEvidence.startSession(appContext, sessionId)
-
-        if ("arm64-v8a" !in Build.SUPPORTED_ABIS) {
-            return@withContext recordFailure(FusionCoreRuntimeLaunchResult.DEVICE_ABI_UNSUPPORTED)
+    suspend fun launchAmongUs(): FusionCoreRuntimeLaunchResult {
+        if (!launchInProgress.compareAndSet(false, true)) {
+            return FusionCoreRuntimeLaunchResult.ALREADY_LAUNCHING
         }
+        return try {
+            withContext(Dispatchers.IO) {
+                val sessionId = UUID.randomUUID().toString()
+                RuntimeEvidence.startSession(appContext, sessionId)
 
-        val gameInfo = installedGameInfo()
-            ?: return@withContext recordFailure(FusionCoreRuntimeLaunchResult.GAME_NOT_INSTALLED)
+                if ("arm64-v8a" !in Build.SUPPORTED_ABIS) {
+                    return@withContext recordFailure(FusionCoreRuntimeLaunchResult.DEVICE_ABI_UNSUPPORTED)
+                }
 
-        val apkPaths = buildList {
-            gameInfo.sourceDir?.takeIf(String::isNotBlank)?.let(::add)
-            gameInfo.splitSourceDirs?.filter(String::isNotBlank)?.forEach(::add)
-        }.distinct()
+                val gameInfo = installedGameInfo()
+                    ?: return@withContext recordFailure(FusionCoreRuntimeLaunchResult.GAME_NOT_INSTALLED)
 
-        val scan = GameIl2CppAbiInspector.inspectApkPaths(apkPaths)
-        if (!scan.isComplete) {
-            return@withContext recordFailure(FusionCoreRuntimeLaunchResult.GAME_ABI_SCAN_UNKNOWN)
-        }
-        if ("arm64-v8a" !in scan.detectedAbis) {
-            return@withContext recordFailure(FusionCoreRuntimeLaunchResult.GAME_ABI_NOT_SUPPORTED)
-        }
+                val apkPaths = buildList {
+                    gameInfo.sourceDir?.takeIf(String::isNotBlank)?.let(::add)
+                    gameInfo.splitSourceDirs?.filter(String::isNotBlank)?.forEach(::add)
+                }.distinct()
 
-        if (!hasStorageAccess()) {
-            return@withContext recordFailure(FusionCoreRuntimeLaunchResult.STORAGE_PERMISSION_REQUIRED)
-        }
+                val scan = GameIl2CppAbiInspector.inspectApkPaths(apkPaths)
+                if (!scan.isComplete) {
+                    return@withContext recordFailure(FusionCoreRuntimeLaunchResult.GAME_ABI_SCAN_UNKNOWN)
+                }
+                if ("arm64-v8a" !in scan.detectedAbis) {
+                    return@withContext recordFailure(FusionCoreRuntimeLaunchResult.GAME_ABI_NOT_SUPPORTED)
+                }
 
-        appContext.packageManager.getLaunchIntentForPackage(FusionCoreIntegration.AMONG_US_PACKAGE)
-            ?: return@withContext recordFailure(FusionCoreRuntimeLaunchResult.LAUNCH_FAILED)
+                if (!hasStorageAccess()) {
+                    return@withContext recordFailure(FusionCoreRuntimeLaunchResult.STORAGE_PERMISSION_REQUIRED)
+                }
 
-        return@withContext try {
-            val intent = Intent(appContext, BootstrapActivity::class.java).apply {
-                putExtra(BootstrapActivity.EXTRA_TARGET_PACKAGE, FusionCoreIntegration.AMONG_US_PACKAGE)
-                putExtra(BootstrapActivity.EXTRA_USE_ORIGINAL_LIBUNITY, false)
-                putExtra(BootstrapActivity.EXTRA_USE_IL2CPP2MONO, false)
-                putExtra(RuntimeEvidence.EXTRA_SESSION_ID, sessionId)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                val storage = try {
+                    FusionCoreRuntimeStoragePreflight.inspect(
+                        appContext,
+                        apkPaths,
+                        FusionCoreIntegration.AMONG_US_PACKAGE
+                    )
+                } catch (error: Exception) {
+                    RuntimeEvidence.recordCurrent(
+                        "RUNTIME_STORAGE_PREFLIGHT_FAILED",
+                        error.javaClass.simpleName
+                    )
+                    return@withContext recordFailure(
+                        FusionCoreRuntimeLaunchResult.STORAGE_ASSET_SIZE_UNKNOWN,
+                        error.javaClass.simpleName
+                    )
+                }
+
+                val storageFailure = when (storage.status) {
+                    FusionCoreRuntimeStorageStatus.READY -> null
+                    FusionCoreRuntimeStorageStatus.EXTERNAL_STORAGE_NOT_MOUNTED ->
+                        FusionCoreRuntimeLaunchResult.STORAGE_NOT_MOUNTED
+                    FusionCoreRuntimeStorageStatus.EXTERNAL_STORAGE_NOT_WRITABLE ->
+                        FusionCoreRuntimeLaunchResult.STORAGE_NOT_WRITABLE
+                    FusionCoreRuntimeStorageStatus.APP_STORAGE_NOT_WRITABLE ->
+                        FusionCoreRuntimeLaunchResult.APP_STORAGE_NOT_WRITABLE
+                    FusionCoreRuntimeStorageStatus.ASSET_SIZE_UNKNOWN ->
+                        FusionCoreRuntimeLaunchResult.STORAGE_ASSET_SIZE_UNKNOWN
+                    FusionCoreRuntimeStorageStatus.EXTERNAL_SPACE_INSUFFICIENT ->
+                        FusionCoreRuntimeLaunchResult.EXTERNAL_SPACE_INSUFFICIENT
+                    FusionCoreRuntimeStorageStatus.APP_SPACE_INSUFFICIENT ->
+                        FusionCoreRuntimeLaunchResult.APP_SPACE_INSUFFICIENT
+                }
+                if (storageFailure != null) {
+                    RuntimeEvidence.recordCurrent(
+                        "RUNTIME_STORAGE_PREFLIGHT_FAILED",
+                        storage.status.name + ": " + storage.detail
+                    )
+                    return@withContext recordFailure(storageFailure, storage.detail)
+                }
+
+                appContext.packageManager.getLaunchIntentForPackage(FusionCoreIntegration.AMONG_US_PACKAGE)
+                    ?: return@withContext recordFailure(FusionCoreRuntimeLaunchResult.LAUNCH_FAILED)
+
+                try {
+                    val intent = Intent(appContext, BootstrapActivity::class.java).apply {
+                        putExtra(BootstrapActivity.EXTRA_TARGET_PACKAGE, FusionCoreIntegration.AMONG_US_PACKAGE)
+                        putExtra(BootstrapActivity.EXTRA_USE_ORIGINAL_LIBUNITY, false)
+                        putExtra(BootstrapActivity.EXTRA_USE_IL2CPP2MONO, false)
+                        putExtra(RuntimeEvidence.EXTRA_SESSION_ID, sessionId)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    }
+                    withContext(Dispatchers.Main) {
+                        appContext.startActivity(intent)
+                    }
+                    RuntimeEvidence.recordCurrent(
+                        "BOOTSTRAP_START_ACCEPTED",
+                        "Android accepted startActivity after storage preflight"
+                    )
+                    FusionCoreRuntimeLaunchResult.STARTED
+                } catch (error: Exception) {
+                    recordFailure(
+                        FusionCoreRuntimeLaunchResult.LAUNCH_FAILED,
+                        error.javaClass.simpleName
+                    )
+                }
             }
-            withContext(Dispatchers.Main) {
-                appContext.startActivity(intent)
-            }
-            RuntimeEvidence.recordCurrent("BOOTSTRAP_START_ACCEPTED", "Android accepted startActivity")
-            FusionCoreRuntimeLaunchResult.STARTED
-        } catch (_: Exception) {
-            recordFailure(FusionCoreRuntimeLaunchResult.LAUNCH_FAILED)
+        } finally {
+            launchInProgress.set(false)
         }
     }
 
     private fun recordFailure(
-        result: FusionCoreRuntimeLaunchResult
+        result: FusionCoreRuntimeLaunchResult,
+        detail: String = result.name
     ): FusionCoreRuntimeLaunchResult {
-        RuntimeEvidence.recordCurrent("LAUNCH_FAILED", result.name)
+        RuntimeEvidence.recordCurrent("LAUNCH_FAILED", result.name + ": " + detail)
         return result
     }
 
@@ -129,5 +193,8 @@ class FusionCoreRuntimeHost(context: Context) {
         null
     } catch (_: SecurityException) {
         null
+    }
+    companion object {
+        private val launchInProgress = AtomicBoolean(false)
     }
 }
