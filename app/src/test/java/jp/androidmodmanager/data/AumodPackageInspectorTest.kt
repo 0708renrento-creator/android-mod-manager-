@@ -344,8 +344,8 @@ class AumodPackageInspectorTest {
         root: File,
         extraEntries: List<Pair<String, ByteArray>> = emptyList(),
         nativeEntrypoint: Boolean = false,
-        customize: (JSONObject) -> Unit = {},
-        manifestTextTransform: (String) -> String = { it }
+        manifestTextTransform: (String) -> String = { it },
+        customize: (JSONObject) -> Unit = {}
     ): File {
         val payload = listOf(
             "payload/SampleMod.dll" to if (nativeEntrypoint) nativePe() else managedPe(),
