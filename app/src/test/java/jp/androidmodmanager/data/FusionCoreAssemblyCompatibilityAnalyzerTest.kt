@@ -85,7 +85,7 @@ class FusionCoreAssemblyCompatibilityAnalyzerTest {
     fun oneInstalledPluginCanSatisfyAnotherPluginsReference() {
         val plugins = listOf(
             plugin("plugins/Main/Main.dll", refs = listOf(reference("Helper", "1.2.0.0"))),
-            plugin("plugins/Helper/Helper.dll", name = "Helper", version = "1.2.0.0")
+            plugin("plugins/Helper/Helper.dll", name = "Helper", version = "1.2.0.0", refs = emptyList())
         )
 
         val report = analyze(emptyList(), plugins)
