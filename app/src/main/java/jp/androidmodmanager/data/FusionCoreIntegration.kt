@@ -201,6 +201,20 @@ class FusionCoreIntegration(private val context: Context) {
             "取り込み後にZIPが変更された可能性があります。もう一度取り込んでください"
         }
 
+        val currentGame = GameIntegration(context).checkInstalled()
+        val packageMetadata = ModAnalyzer(context).analyze(file)
+        val preflight = FusionCoreDeploymentAnalyzer.assess(
+            file,
+            packageMetadata,
+            currentGame.versionName.takeIf { currentGame.installed }
+        )
+        require(!preflight.blocksInstallation) {
+            "導入前診断で停止しました：\n" + preflight.blockingSummary()
+        }
+        require(hashFile(source) == expectedArchiveHash) {
+            "導入前診断中に元のZIPが変更されました。もう一度取り込んでください"
+        }
+
         val workspace = File(context.cacheDir, "fusioncore-package-" + UUID.randomUUID())
         val prepared = FusionCorePackageArchive.prepare(source, workspace)
         try {

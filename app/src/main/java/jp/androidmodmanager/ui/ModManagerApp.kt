@@ -46,6 +46,8 @@ import jp.androidmodmanager.data.GameInstallStatus
 import jp.androidmodmanager.data.ModLauncherStatus
 import jp.androidmodmanager.data.GameIntegration
 import jp.androidmodmanager.data.FusionCoreIntegration
+import jp.androidmodmanager.data.FusionCoreDeploymentAnalyzer
+import jp.androidmodmanager.data.FusionCoreDeploymentPreflight
 import jp.androidmodmanager.data.FusionCoreInstalledPlugin
 import jp.androidmodmanager.data.FusionCoreStatus
 import jp.androidmodmanager.data.ImportedFile
@@ -95,7 +97,7 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
     var starlightStatus by remember { mutableStateOf(GameIntegration(context).checkStarlightInstalled()) }
     var fusionCoreStatus by remember { mutableStateOf(FusionCoreIntegration(context).checkStatus()) }
     var pendingFusionInstall by remember { mutableStateOf<Pair<ImportedFile, ModMetadata>?>(null) }
-    var pendingFusionPackage by remember { mutableStateOf<ImportedFile?>(null) }
+    var pendingFusionPackage by remember { mutableStateOf<Pair<ImportedFile, FusionCoreDeploymentPreflight>?>(null) }
     var pendingFusionUninstall by remember { mutableStateOf<FusionCoreInstalledPlugin?>(null) }
     var installedFusionPlugins by remember { mutableStateOf(emptyList<FusionCoreInstalledPlugin>()) }
     var fusionCorePluginsLoading by remember { mutableStateOf(false) }
@@ -375,7 +377,23 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                                 }
                             }
                         },
-                        onInstallPackageToFusionCore = { file -> pendingFusionPackage = file }
+                        onInstallPackageToFusionCore = { file ->
+                            scope.launch {
+                                try {
+                                    val metadata = repository.analyzeFile(file.id)
+                                    val freshGameStatus = GameIntegration(context).checkInstalled()
+                                    gameStatus = freshGameStatus
+                                    val report = FusionCoreDeploymentAnalyzer.assess(
+                                        file,
+                                        metadata,
+                                        freshGameStatus.versionName.takeIf { freshGameStatus.installed }
+                                    )
+                                    pendingFusionPackage = file to report
+                                } catch (error: Exception) {
+                                    snackbar.showSnackbar("導入前解析に失敗しました：" + (error.message ?: "不明なエラー"))
+                                }
+                            }
+                        }
                     )
                     Page.MODS -> ModManagementPage(
                         files = files,
@@ -493,31 +511,68 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
             }
         }
 
-        pendingFusionPackage?.let { targetFile ->
+        pendingFusionPackage?.let { (targetFile, preflight) ->
+            val diagnosticText = buildString {
+                append("対象ファイル：")
+                append(targetFile.displayName)
+                append("\nMOD：")
+                append(preflight.modName ?: "不明")
+                append("  /  バージョン：")
+                append(preflight.modVersion ?: "不明")
+                append("\n対象Among Us：")
+                append(preflight.targetGameVersion ?: "不明")
+                append("  /  ローダー：")
+                append(preflight.loader ?: "不明")
+                append("\n診断結果：")
+                append(
+                    when (preflight.state) {
+                        CompatibilityState.INCOMPATIBLE -> "導入不可"
+                        CompatibilityState.UNKNOWN -> "未確定（確認が必要）"
+                        CompatibilityState.COMPATIBLE -> "静的チェック上の問題なし"
+                    }
+                )
+                preflight.issues.forEach { issue ->
+                    append("\n\n")
+                    append(
+                        when (issue.level) {
+                            jp.androidmodmanager.data.DiagnosticLevel.BLOCKING -> "【停止】"
+                            jp.androidmodmanager.data.DiagnosticLevel.UNKNOWN -> "【未確認】"
+                            jp.androidmodmanager.data.DiagnosticLevel.WARNING -> "【注意】"
+                        }
+                    )
+                    append(issue.title)
+                    append("\n")
+                    append(issue.message)
+                    if (!issue.evidence.isNullOrBlank()) {
+                        append("\n根拠：")
+                        append(issue.evidence)
+                    }
+                }
+                append("\n\nこの診断は静的な事前確認です。ゲーム内での動作やFusionCore側の承認を保証しません。導入したDLLはゲーム起動時に実行されます。")
+            }
             AlertDialog(
                 onDismissRequest = { pendingFusionPackage = null },
-                title = { Text("FusionCoreへMOD ZIPを導入しますか？") },
-                text = {
-                    Text(
-                        "「" + targetFile.displayName + "」を解析し、管理対象.NET DLLと同梱アセットを元のフォルダー構造のままFusionCore/BepInEx/pluginsへコピーします。すべてのDLLのPE/CLRヘッダーを読み取り、管理対象.NET DLLと判定できた場合に導入します。ヘッダー検査はゲームでの動作保証ではありません。Windows起動ファイルやネイティブ.soは現在の導入機能では扱えません。導入したDLLはゲーム起動時に実行されるため、信頼できる作者のAndroid対応MODだけを使用してください。"
-                    )
-                },
+                title = { Text("FusionCore導入前診断") },
+                text = { Text(diagnosticText) },
                 confirmButton = {
-                    Button(onClick = {
-                        pendingFusionPackage = null
-                        scope.launch {
-                            try {
-                                val result = FusionCoreIntegration(context).installManagedPackage(targetFile)
-                                snackbar.showSnackbar(result)
-                                refreshFusionCorePlugins()
-                            } catch (error: Exception) {
-                                snackbar.showSnackbar("ZIP導入に失敗しました：" + (error.message ?: "不明なエラー"))
+                    Button(
+                        onClick = {
+                            pendingFusionPackage = null
+                            scope.launch {
+                                try {
+                                    val result = FusionCoreIntegration(context).installManagedPackage(targetFile)
+                                    snackbar.showSnackbar(result)
+                                    refreshFusionCorePlugins()
+                                } catch (error: Exception) {
+                                    snackbar.showSnackbar("ZIP導入に失敗しました：" + (error.message ?: "不明なエラー"))
+                                }
                             }
-                        }
-                    }) { Text("解析して導入") }
+                        },
+                        enabled = !preflight.blocksInstallation
+                    ) { Text(if (preflight.blocksInstallation) "不一致のため導入不可" else "診断を確認して導入") }
                 },
                 dismissButton = {
-                    OutlinedButton(onClick = { pendingFusionPackage = null }) { Text("キャンセル") }
+                    OutlinedButton(onClick = { pendingFusionPackage = null }) { Text("閉じる") }
                 }
             )
         }

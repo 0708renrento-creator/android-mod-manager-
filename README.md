@@ -187,3 +187,14 @@ The package installer accepts managed PE DLLs and copies companion data files, b
 - No Room schema changes. This build uses a separate `.phase16` application ID so earlier app installs and their private data remain untouched.
 
 The installed list is a file inventory, not runtime proof that a plugin loaded successfully. Device/game-version validation is still required. Files manually placed in FusionCore remain visible but are intentionally not deletable through the manager.
+
+## Phase 17 — FusionCore deployment preflight
+
+- Analyze a ZIP and display a FusionCore-specific pre-install report before any files are copied.
+- Block explicit Among Us version mismatches, Windows-native PE DLLs, unsupported native libraries, Windows bootstrap components, and known other-loader packages.
+- Show missing/unknown target game version, loader declarations, required dependencies, and Android source markers as actionable warnings rather than silently assuming compatibility.
+- Re-run the same static preflight inside the installer immediately before archive staging; the original ZIP SHA-256 is checked again after analysis.
+- A managed PE/CLR header or Android source marker never produces a runtime-compatible guarantee. Unknown packages require a conscious user confirmation; packages with explicit blocking evidence cannot be installed.
+- No Room schema migration. Existing imports, profiles, backups, GitHub settings, and MOD ownership records are preserved.
+- Debug builds use the distinct jp.androidmodmanager.phase17 application ID so earlier phase installations remain side-by-side.
+
