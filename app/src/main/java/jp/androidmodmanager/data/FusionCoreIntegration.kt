@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.ByteArrayOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -188,6 +189,41 @@ class FusionCoreIntegration(private val context: Context) {
 
             "FusionCoreへ導入しました：$destinationName"
         }
+
+    /**
+     * Reads FusionCore's BepInEx disk log and the latest FusionCore crash report.
+     * It never launches the game or modifies any log/configuration file.
+     */
+    suspend fun inspectRuntimeStatus(): FusionCoreRuntimeReport = withContext(Dispatchers.IO) {
+        val root = resolveStorageRoot()
+        val gameFolder = root.findFile(AMONG_US_PACKAGE)?.takeIf { it.isDirectory }
+        val bepInExFolder = gameFolder?.findFile("BepInEx")?.takeIf { it.isDirectory }
+        val candidateLogs = bepInExFolder?.listFiles()?.filter { document ->
+            val name = document.name.orEmpty()
+            document.isFile && (
+                name.equals("LogOutput.log", ignoreCase = true) ||
+                    Regex("""LogOutput\.\d+\.log""", RegexOption.IGNORE_CASE).matches(name)
+                )
+        }.orEmpty()
+        val selectedLog = candidateLogs.maxByOrNull { it.lastModified() }
+        val crashCandidates = root.listFiles().filter { document ->
+            val name = document.name.orEmpty()
+            document.isFile && (
+                Regex("""java_crash_\d+\.txt""", RegexOption.IGNORE_CASE).matches(name) ||
+                    Regex("""exit_info_\d+\.txt""", RegexOption.IGNORE_CASE).matches(name)
+                )
+        }
+        val selectedCrash = crashCandidates.maxByOrNull { it.lastModified() }
+        val logText = selectedLog?.let { readDocumentTail(it, MAX_RUNTIME_LOG_BYTES) }
+        val crashText = selectedCrash?.let { readDocumentTail(it, MAX_CRASH_LOG_BYTES) }
+        FusionCoreRuntimeLogAnalyzer.analyze(
+            logText = logText,
+            sourceFileName = selectedLog?.name,
+            lastModified = selectedLog?.lastModified(),
+            crashLogName = selectedCrash?.name,
+            crashLogText = crashText
+        )
+    }
 
     /**
      * Runs the same current-install-set compatibility check shown before deployment.
@@ -730,6 +766,45 @@ class FusionCoreIntegration(private val context: Context) {
         return base + "-" + archiveHash.take(8)
     }
 
+    /**
+     * Reads only the final maxBytes of a SAF document. Large or repeatedly appended logs
+     * cannot cause an unbounded allocation.
+     */
+    private fun readDocumentTail(document: DocumentFile, maxBytes: Int): String {
+        val ring = ByteArray(maxBytes)
+        var writePosition = 0
+        var totalBytes = 0L
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        val input = context.contentResolver.openInputStream(document.uri)
+            ?: error("ログファイルを開けません：" + (document.name ?: "unknown"))
+        input.use { source ->
+            while (true) {
+                val count = source.read(buffer)
+                if (count < 0) break
+                if (count == 0) continue
+                if (count >= maxBytes) {
+                    System.arraycopy(buffer, count - maxBytes, ring, 0, maxBytes)
+                    writePosition = 0
+                } else {
+                    val firstLength = minOf(count, maxBytes - writePosition)
+                    System.arraycopy(buffer, 0, ring, writePosition, firstLength)
+                    val remaining = count - firstLength
+                    if (remaining > 0) System.arraycopy(buffer, firstLength, ring, 0, remaining)
+                    writePosition = (writePosition + count) % maxBytes
+                }
+                totalBytes += count.toLong()
+            }
+        }
+        val validBytes = minOf(totalBytes, maxBytes.toLong()).toInt()
+        val start = if (totalBytes >= maxBytes) writePosition else 0
+        val result = ByteArray(validBytes)
+        val firstLength = minOf(validBytes, maxBytes - start)
+        System.arraycopy(ring, start, result, 0, firstLength)
+        val remaining = validBytes - firstLength
+        if (remaining > 0) System.arraycopy(ring, 0, result, firstLength, remaining)
+        return result.toString(Charsets.UTF_8)
+    }
+
     private fun hashFile(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         FileInputStream(file).use { input ->
@@ -849,5 +924,7 @@ class FusionCoreIntegration(private val context: Context) {
         private val MANAGED_REGISTRY_LOCK = Any()
         private const val MAX_PLUGIN_BYTES = 128L * 1024L * 1024L
         private const val MAX_PACKAGE_ARCHIVE_BYTES = 512L * 1024L * 1024L
+        private const val MAX_RUNTIME_LOG_BYTES = 2 * 1024 * 1024
+        private const val MAX_CRASH_LOG_BYTES = 96 * 1024
     }
 }

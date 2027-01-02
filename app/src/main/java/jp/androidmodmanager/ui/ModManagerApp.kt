@@ -52,6 +52,7 @@ import jp.androidmodmanager.data.FusionCoreDeploymentAnalyzer
 import jp.androidmodmanager.data.FusionCoreDeploymentPreflight
 import jp.androidmodmanager.data.FusionCoreInstalledPlugin
 import jp.androidmodmanager.data.FusionCoreStatus
+import jp.androidmodmanager.data.FusionCoreRuntimeReport
 import jp.androidmodmanager.data.ImportedFile
 import jp.androidmodmanager.data.ModMetadata
 import jp.androidmodmanager.data.ModProfile
@@ -103,6 +104,25 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
     var pendingFusionUninstall by remember { mutableStateOf<FusionCoreInstalledPlugin?>(null) }
     var installedFusionPlugins by remember { mutableStateOf(emptyList<FusionCoreInstalledPlugin>()) }
     var fusionCorePluginsLoading by remember { mutableStateOf(false) }
+    var fusionRuntimeReport by remember { mutableStateOf<FusionCoreRuntimeReport?>(null) }
+    var fusionRuntimeLoading by remember { mutableStateOf(false) }
+
+    val refreshFusionCoreRuntime: () -> Unit = {
+        if (!fusionCoreStatus.storageRootConfigured) {
+            scope.launch { snackbar.showSnackbar("先にFusionCoreフォルダーを設定してください。") }
+        } else {
+            scope.launch {
+                fusionRuntimeLoading = true
+                try {
+                    fusionRuntimeReport = FusionCoreIntegration(context).inspectRuntimeStatus()
+                } catch (error: Exception) {
+                    snackbar.showSnackbar("実行ログを読み取れませんでした：" + (error.message ?: "不明なエラー"))
+                } finally {
+                    fusionRuntimeLoading = false
+                }
+            }
+        }
+    }
 
     val refreshFusionCorePlugins: () -> Unit = {
         if (!fusionCoreStatus.storageRootConfigured) {
@@ -446,7 +466,10 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                         fusionCoreStorageConfigured = fusionCoreStatus.storageRootConfigured,
                         fusionCorePluginsLoading = fusionCorePluginsLoading,
                         onRefreshFusionCorePlugins = refreshFusionCorePlugins,
-                        onUninstallFusionPlugin = { pendingFusionUninstall = it }
+                        onUninstallFusionPlugin = { pendingFusionUninstall = it },
+                        fusionRuntimeReport = fusionRuntimeReport,
+                        fusionRuntimeLoading = fusionRuntimeLoading,
+                        onInspectFusionRuntime = refreshFusionCoreRuntime
                     )
                     Page.PROFILES -> ProfilesPage(
                         profiles = profiles,
@@ -533,7 +556,9 @@ fun ModManagerApp(repository: FileRepository, githubManager: GithubRepositoryMan
                     append(preflight.uninspectedManagedModCount)
                     append("件")
                 }
-                if (preflight.untrackedExternalModCount > 0) {
+                if (preflight.untrackedExternalModCount == null) {
+                    append(" / 外部MODは確認不可")
+                } else if (preflight.untrackedExternalModCount > 0) {
                     append(" / 手動導入・外部MOD ")
                     append(preflight.untrackedExternalModCount)
                     append("件")
@@ -1021,7 +1046,10 @@ private fun ModManagementPage(
     fusionCoreStorageConfigured: Boolean,
     fusionCorePluginsLoading: Boolean,
     onRefreshFusionCorePlugins: () -> Unit,
-    onUninstallFusionPlugin: (FusionCoreInstalledPlugin) -> Unit
+    onUninstallFusionPlugin: (FusionCoreInstalledPlugin) -> Unit,
+    fusionRuntimeReport: FusionCoreRuntimeReport?,
+    fusionRuntimeLoading: Boolean,
+    onInspectFusionRuntime: () -> Unit
 ) {
     val candidates = files.filter { it.fileType in setOf("DLL", "ZIP", "APK", "JSON", "XML", "ARCHIVE") }
     LazyColumn(
@@ -1051,6 +1079,14 @@ private fun ModManagementPage(
                 loading = fusionCorePluginsLoading,
                 onRefresh = onRefreshFusionCorePlugins,
                 onUninstall = onUninstallFusionPlugin
+            )
+        }
+        item {
+            FusionCoreRuntimeReportCard(
+                report = fusionRuntimeReport,
+                loading = fusionRuntimeLoading,
+                storageConfigured = fusionCoreStorageConfigured,
+                onInspect = onInspectFusionRuntime
             )
         }
         if (candidates.isEmpty()) {
@@ -1186,6 +1222,78 @@ private fun FusionCoreInstalledModsCard(
                 color = muted,
                 style = MaterialTheme.typography.labelSmall
             )
+        }
+    }
+}
+
+@Composable
+private fun FusionCoreRuntimeReportCard(
+    report: FusionCoreRuntimeReport?,
+    loading: Boolean,
+    storageConfigured: Boolean,
+    onInspect: () -> Unit
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("FusionCore 実行ログ診断", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Among UsをFusionCoreから起動した後、ログからMODの検出・読み込みエラーを確認します。", color = muted, style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedButton(onClick = onInspect, enabled = storageConfigured && !loading) {
+                    Text(if (loading) "確認中…" else "ログを確認")
+                }
+            }
+            Text(
+                "手順：FusionCoreを開く → Among Usを選択して起動 → ゲームの起動後にこの画面へ戻る →「ログを確認」。",
+                color = Color(0xFFFFD58A),
+                style = MaterialTheme.typography.bodySmall
+            )
+            when {
+                !storageConfigured -> Text("先にホーム画面でFusionCoreフォルダーを指定してください。", color = muted, style = MaterialTheme.typography.bodySmall)
+                loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text("BepInEx / FusionCoreのログを読み取り中…", color = muted, style = MaterialTheme.typography.bodySmall)
+                }
+                report == null -> Text("まだログ診断を実行していません。ゲーム起動後に「ログを確認」を押してください。", color = muted, style = MaterialTheme.typography.bodySmall)
+                else -> {
+                    val hasIssues = report.pluginLoadFailures.isNotEmpty() || report.errorLines.isNotEmpty()
+                    Text(report.status, color = if (hasIssues) Color(0xFFFF8A80) else Color(0xFFFFD58A), fontWeight = FontWeight.Bold)
+                    Text(report.details, color = muted, style = MaterialTheme.typography.bodySmall)
+                    report.sourceFileName?.let { Text("BepInExログ：" + it, color = muted, style = MaterialTheme.typography.labelSmall) }
+                    report.lastModified?.let { timestamp ->
+                        Text("更新：" + DateFormat.getDateTimeInstance().format(Date(timestamp)), color = muted, style = MaterialTheme.typography.labelSmall)
+                    }
+                    report.pluginsDiscovered?.let { Text("検出されたプラグイン：" + it + "件", color = muted, style = MaterialTheme.typography.bodySmall) }
+                    if (report.pluginLoadAttempts.isNotEmpty()) {
+                        Text("読み込み開始", fontWeight = FontWeight.SemiBold)
+                        report.pluginLoadAttempts.take(20).forEach { name ->
+                            Text("• " + name, color = muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (report.pluginLoadFailures.isNotEmpty() || report.errorLines.isNotEmpty()) {
+                        HorizontalDivider(color = Color(0xFF2B3852))
+                        Text("失敗・警告", color = Color(0xFFFF8A80), fontWeight = FontWeight.SemiBold)
+                        report.pluginLoadFailures.take(12).forEach { name ->
+                            Text("• " + name, color = Color(0xFFFFB4AB), style = MaterialTheme.typography.bodySmall)
+                        }
+                        report.errorLines.take(12).forEach { line ->
+                            Text(line, color = muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    report.crashLogName?.let { name ->
+                        HorizontalDivider(color = Color(0xFF2B3852))
+                        Text("FusionCore異常ログ：" + name, color = Color(0xFFFF8A80), fontWeight = FontWeight.SemiBold)
+                        if (report.crashExcerpt.isNotBlank()) Text(report.crashExcerpt, color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 12, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (report.logExcerpt.isNotBlank()) {
+                        HorizontalDivider(color = Color(0xFF2B3852))
+                        Text("最新ログ抜粋", fontWeight = FontWeight.SemiBold)
+                        Text(report.logExcerpt, color = muted, style = MaterialTheme.typography.labelSmall, maxLines = 20, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            Text("この結果は読み込まれたログの記録です。ゲーム内機能が正常に働くかどうかの最終確認には、実際のプレイテストが必要です。", color = muted, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
