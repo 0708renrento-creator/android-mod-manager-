@@ -211,3 +211,16 @@ The installed list is a file inventory, not runtime proof that a plugin loaded s
 - Debug builds use the distinct jp.androidmodmanager.phase18 application ID to keep earlier phase installs side-by-side.
 
 This is metadata-based screening, not a guarantee that every plugin will load. Some BepInEx plugin GUIDs are compiled into assembly attributes and may not appear in ordinary JSON/XML manifests; those need runtime log or assembly-metadata inspection. Manual plugins without records cannot be fully checked.
+
+
+## Phase 19 — FusionCore runtime log diagnostics
+
+- Reads the latest BepInEx Fusion `LogOutput.log` or rotated `LogOutput.N.log` in the official per-game `FusionCore/com.innersloth.spacemafia/BepInEx` directory.
+- Reads the latest FusionCore Java / exit crash report from the selected shared FusionCore root.
+- Limits the read to the final 2 MiB of the BepInEx log and 96 KiB of the crash report; no log or user file is modified.
+- Reports the Chainloader completion state, discovered plugin count, plugin load attempts, and visible errors / dependency failures.
+- Shows the diagnostic card in MOD management with an explicit instruction to launch Among Us from FusionCore, return to the manager, and inspect logs.
+- Treats unreadable external MOD inventory as Unknown instead of claiming there are zero unmanaged plugins.
+- No Room schema migration. Debug builds use the separate `.phase19` application ID, preserving earlier phase app data.
+
+A successful Chainloader log is not proof that every MOD feature works in-game. Actual gameplay testing on the target Android device and installed Among Us / FusionCore versions remains necessary. The runtime report only summarizes the available log evidence.

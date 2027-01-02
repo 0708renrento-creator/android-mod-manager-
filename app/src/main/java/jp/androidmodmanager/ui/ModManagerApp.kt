@@ -755,7 +755,7 @@ private fun HomePage(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF7DD6C1))
                         Spacer(Modifier.width(8.dp))
-                        Text("実装済み機能 · Phase 1〜18", fontWeight = FontWeight.Bold)
+                        Text("実装済み機能 · Phase 1〜19", fontWeight = FontWeight.Bold)
                     }
                     FeatureLine("ファイル選択・複数取り込み・書き出し")
                     FeatureLine("SHA-256による重複チェック")
@@ -771,6 +771,7 @@ private fun HomePage(
                     FeatureLine("条件付きのRelease ZIP自動保存")
                     FeatureLine("プロファイル内・導入済みMOD間の競合・重複検出")
                     FeatureLine("複数MODの同時導入・共存チェック")
+                    FeatureLine("FusionCoreの起動ログ・プラグイン読み込み診断")
                     FeatureLine("Roomデータベースの段階的な移行（既存データ保持）")
                 }
             }
@@ -1604,7 +1605,7 @@ private fun SettingsPage(fileCount: Int) {
         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Among Us MOD Manager")
-                Text("Version 0.18.0 · Phase 18", color = muted)
+                Text("Version 0.19.0 · Phase 19", color = muted)
                 Text("保存ファイル：" + fileCount + "件", color = muted)
                 HorizontalDivider(color = Color(0xFF2B3852))
                 Text("保存先：このアプリ専用の内部ストレージ", color = muted, style = MaterialTheme.typography.bodySmall)
