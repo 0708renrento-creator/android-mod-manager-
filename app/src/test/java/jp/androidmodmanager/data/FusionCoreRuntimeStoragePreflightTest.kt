@@ -110,6 +110,51 @@ class FusionCoreRuntimeStoragePreflightTest {
     }
 
     @Test
+    fun includesBepInExExpansionSizeInExternalStorageRequirement() {
+        val gameAssets = 100L * FusionCoreRuntimeStorageAnalyzer.MIB
+        val bepinex = 12L * FusionCoreRuntimeStorageAnalyzer.MIB
+        val required = gameAssets + bepinex +
+            FusionCoreRuntimeStorageAnalyzer.MIN_EXTERNAL_HEADROOM_BYTES
+        val report = FusionCoreRuntimeStorageAnalyzer.analyze(
+            evidence(
+                assetBytesToCopy = gameAssets,
+                externalRuntimeBytes = bepinex,
+                externalAvailableBytes = required - 1L
+            )
+        )
+        assertEquals(
+            FusionCoreRuntimeStorageStatus.EXTERNAL_SPACE_INSUFFICIENT,
+            report.status
+        )
+        assertEquals(required, report.requiredExternalBytes)
+    }
+
+    @Test
+    fun includesDotNetExpansionSizeInPrivateStorageRequirement() {
+        val dotnet = 70L * FusionCoreRuntimeStorageAnalyzer.MIB
+        val required = dotnet + FusionCoreRuntimeStorageAnalyzer.MIN_APP_HEADROOM_BYTES
+        val report = FusionCoreRuntimeStorageAnalyzer.analyze(
+            evidence(
+                appRuntimeBytes = dotnet,
+                appAvailableBytes = required - 1L
+            )
+        )
+        assertEquals(FusionCoreRuntimeStorageStatus.APP_SPACE_INSUFFICIENT, report.status)
+        assertEquals(required, report.requiredAppBytes)
+    }
+
+    @Test
+    fun blocksWhenEmbeddedRuntimeArchiveSizesAreUnknown() {
+        val report = FusionCoreRuntimeStorageAnalyzer.analyze(
+            evidence(externalRuntimeBytes = null)
+        )
+        assertEquals(
+            FusionCoreRuntimeStorageStatus.RUNTIME_ARCHIVE_SIZE_UNKNOWN,
+            report.status
+        )
+    }
+
+    @Test
     fun saturatesExternalRequirementInsteadOfOverflowing() {
         val report = FusionCoreRuntimeStorageAnalyzer.analyze(
             evidence(
@@ -130,13 +175,17 @@ class FusionCoreRuntimeStoragePreflightTest {
         appStorageWritable: Boolean = true,
         assetBytesToCopy: Long? = 0L,
         externalAvailableBytes: Long = Long.MAX_VALUE,
-        appAvailableBytes: Long = Long.MAX_VALUE
+        appAvailableBytes: Long = Long.MAX_VALUE,
+        externalRuntimeBytes: Long? = 0L,
+        appRuntimeBytes: Long? = 0L
     ) = FusionCoreRuntimeStorageEvidence(
         externalMounted = externalMounted,
         externalWritable = externalWritable,
         appStorageWritable = appStorageWritable,
         assetBytesToCopy = assetBytesToCopy,
         externalAvailableBytes = externalAvailableBytes,
-        appAvailableBytes = appAvailableBytes
+        appAvailableBytes = appAvailableBytes,
+        externalRuntimeBytes = externalRuntimeBytes,
+        appRuntimeBytes = appRuntimeBytes
     )
 }

@@ -71,7 +71,7 @@ def sha256_stream(stream) -> str:
 
 
 def verify_embedded_archive(apk: zipfile.ZipFile, name: str, expected_sha: str,
-                            max_bytes: int, required_entries: set[str]) -> None:
+                            max_bytes: int, required_entries: set[str]) -> tuple[int, str]:
     info = apk.getinfo(name)
     if info.file_size <= 0 or info.file_size > max_bytes:
         raise VerificationError(f"{name}: unexpected size ({info.file_size} bytes)")
@@ -111,8 +111,50 @@ def verify_embedded_archive(apk: zipfile.ZipFile, name: str, expected_sha: str,
                 corrupt = inner.testzip()
                 if corrupt:
                     raise VerificationError(f"{name}: CRC failure ({corrupt})")
+                uncompressed_size = sum(entry.file_size for entry in entries if not entry.is_dir())
+
         except zipfile.BadZipFile as error:
             raise VerificationError(f"{name}: invalid ZIP archive ({error})") from error
+
+    return uncompressed_size, actual_sha
+
+
+def verify_runtime_storage_metadata(apk: zipfile.ZipFile,
+                                    verified: dict[str, tuple[int, str]]) -> None:
+    metadata_name = "assets/fusioncore-runtime-storage.properties"
+    if metadata_name not in apk.namelist():
+        raise VerificationError(f"required runtime size metadata is missing: {metadata_name}")
+    raw = apk.read(metadata_name)
+    if len(raw) > 4096:
+        raise VerificationError("runtime storage metadata is unexpectedly large")
+    try:
+        properties = {}
+        for line in raw.decode("ascii").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or line.startswith("!"):
+                continue
+            if "=" not in line:
+                raise ValueError("invalid properties line")
+            key, value = line.split("=", 1)
+            properties[key.strip()] = value.strip()
+    except (UnicodeDecodeError, ValueError) as error:
+        raise VerificationError(f"invalid runtime storage metadata ({error})") from error
+
+    bepinex_size, bepinex_hash = verified["assets/BepInEx-arm64.zip"]
+    dotnet_size, dotnet_hash = verified["assets/dotnet-arm64.zip"]
+    expected = {
+        "format_version": "1",
+        "bepinex_uncompressed_bytes": str(bepinex_size),
+        "dotnet_uncompressed_bytes": str(dotnet_size),
+        "bepinex_sha256": bepinex_hash,
+        "dotnet_sha256": dotnet_hash,
+    }
+    for key, expected_value in expected.items():
+        if properties.get(key) != expected_value:
+            raise VerificationError(
+                f"runtime storage metadata mismatch for {key}: "
+                f"expected {expected_value}, got {properties.get(key)!r}"
+            )
 
 
 def verify_apk(apk_path: Path) -> list[str]:
@@ -127,10 +169,11 @@ def verify_apk(apk_path: Path) -> list[str]:
             if duplicates:
                 raise VerificationError(f"APK contains duplicate entries ({duplicates[:5]})")
 
+            verified_runtime: dict[str, tuple[int, str]] = {}
             for asset, spec in REQUIRED_ASSETS.items():
                 if asset not in names:
                     raise VerificationError(f"required runtime asset is missing: {asset}")
-                verify_embedded_archive(
+                verified_runtime[asset] = verify_embedded_archive(
                     apk,
                     asset,
                     spec["sha256"],
@@ -138,6 +181,9 @@ def verify_apk(apk_path: Path) -> list[str]:
                     spec["required_entries"],
                 )
                 results.append(f"OK {asset}")
+
+            verify_runtime_storage_metadata(apk, verified_runtime)
+            results.append("OK runtime extraction size/hash metadata")
 
             if OPTIONAL_MONO_ASSET in names:
                 verify_embedded_archive(

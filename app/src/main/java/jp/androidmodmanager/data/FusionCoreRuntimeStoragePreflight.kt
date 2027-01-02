@@ -6,7 +6,9 @@ import android.os.StatFs
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
-import java.util.Enumeration
+import java.util.LinkedHashMap
+import java.util.Properties
+import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -16,6 +18,7 @@ internal enum class FusionCoreRuntimeStorageStatus {
     EXTERNAL_STORAGE_NOT_WRITABLE,
     APP_STORAGE_NOT_WRITABLE,
     ASSET_SIZE_UNKNOWN,
+    RUNTIME_ARCHIVE_SIZE_UNKNOWN,
     EXTERNAL_SPACE_INSUFFICIENT,
     APP_SPACE_INSUFFICIENT
 }
@@ -26,7 +29,9 @@ internal data class FusionCoreRuntimeStorageEvidence(
     val appStorageWritable: Boolean,
     val assetBytesToCopy: Long?,
     val externalAvailableBytes: Long,
-    val appAvailableBytes: Long
+    val appAvailableBytes: Long,
+    val externalRuntimeBytes: Long? = 0L,
+    val appRuntimeBytes: Long? = 0L
 )
 
 internal data class FusionCoreRuntimeStorageReport(
@@ -63,6 +68,7 @@ internal object FusionCoreRuntimeStorageAnalyzer {
                 "アプリ専用ランタイム保存領域へテスト書き込みできません。"
             )
         }
+
         val assetBytes = evidence.assetBytesToCopy
         if (assetBytes == null || assetBytes < 0L) {
             return report(
@@ -71,15 +77,29 @@ internal object FusionCoreRuntimeStorageAnalyzer {
             )
         }
 
-        val requiredExternal = safeAdd(assetBytes, MIN_EXTERNAL_HEADROOM_BYTES)
-        val requiredApp = MIN_APP_HEADROOM_BYTES
+        val externalRuntimeBytes = evidence.externalRuntimeBytes
+        val appRuntimeBytes = evidence.appRuntimeBytes
+        if (externalRuntimeBytes == null || externalRuntimeBytes < 0L ||
+            appRuntimeBytes == null || appRuntimeBytes < 0L
+        ) {
+            return report(
+                FusionCoreRuntimeStorageStatus.RUNTIME_ARCHIVE_SIZE_UNKNOWN,
+                "内蔵BepInEx/.NETランタイムの展開容量を確認できません。"
+            )
+        }
+
+        val requiredExternal = safeAdd(
+            safeAdd(assetBytes, externalRuntimeBytes),
+            MIN_EXTERNAL_HEADROOM_BYTES
+        )
+        val requiredApp = safeAdd(appRuntimeBytes, MIN_APP_HEADROOM_BYTES)
 
         if (evidence.externalAvailableBytes < requiredExternal) {
             return FusionCoreRuntimeStorageReport(
                 FusionCoreRuntimeStorageStatus.EXTERNAL_SPACE_INSUFFICIENT,
                 requiredExternal,
                 requiredApp,
-                "共有ストレージの空き容量が不足しています。Assetsコピー容量と安全余裕を確保できません。"
+                "共有ストレージの空き容量が不足しています。ゲームAssets・BepInEx展開容量と安全余裕を確保できません。"
             )
         }
         if (evidence.appAvailableBytes < requiredApp) {
@@ -87,14 +107,14 @@ internal object FusionCoreRuntimeStorageAnalyzer {
                 FusionCoreRuntimeStorageStatus.APP_SPACE_INSUFFICIENT,
                 requiredExternal,
                 requiredApp,
-                "アプリ専用ストレージの空き容量が不足しています。内蔵.NETランタイムの展開領域を確保できません。"
+                "アプリ専用ストレージの空き容量が不足しています。.NETランタイム展開容量と安全余裕を確保できません。"
             )
         }
         return FusionCoreRuntimeStorageReport(
             FusionCoreRuntimeStorageStatus.READY,
             requiredExternal,
             requiredApp,
-            "保存先への書き込みと、共有・アプリ専用ストレージの空き容量を確認しました。"
+            "保存先への書き込みと、Assets・BepInEx・.NETの展開容量を確認しました。"
         )
     }
 
@@ -108,12 +128,23 @@ internal object FusionCoreRuntimeStorageAnalyzer {
 /**
  * Performs non-destructive storage checks before FusionCore starts.
  *
- * The game asset estimate mirrors FusionCore's copyAssets() rule: sum the uncompressed
- * sizes of APK entries below assets/. A matching .fusion_copied fingerprint avoids
- * requiring space for a second copy on subsequent launches.
+ * Game assets follow SafeUnityAssetCache's fingerprint and final-file checks. Runtime
+ * archive sizes are generated from the exact embedded ZIPs at build time so preflight
+ * does not need to decompress large archives on the Android main or worker thread.
  */
 internal object FusionCoreRuntimeStoragePreflight {
-    private data class AssetInventory(val totalBytes: Long, val fingerprint: ByteArray)
+    private const val RUNTIME_METADATA_ASSET = "fusioncore-runtime-storage.properties"
+    private data class AssetInventory(
+        val totalBytes: Long,
+        val fingerprint: ByteArray,
+        val expectedFiles: Map<String, Long>
+    )
+    private data class RuntimeArchiveSizes(
+        val bepinexBytes: Long,
+        val dotnetBytes: Long,
+        val bepinexSha256: ByteArray,
+        val dotnetSha256: ByteArray
+    )
 
     fun inspect(
         context: Context,
@@ -124,40 +155,109 @@ internal object FusionCoreRuntimeStoragePreflight {
         val externalRoot = Environment.getExternalStorageDirectory()
         val fusionRoot = File(externalRoot, "FusionCore")
         val appRuntimeRoot = appContext.getDir("fusion_runtime", Context.MODE_PRIVATE)
-
         val externalMounted = Environment.MEDIA_MOUNTED == Environment.getExternalStorageState()
+        val externalWritable = externalMounted && probeWritable(fusionRoot)
+        val appStorageWritable = probeWritable(appRuntimeRoot)
+        val runtimeSizes = readRuntimeArchiveSizes(appContext)
+        val gameRoot = File(fusionRoot, gamePackageName)
+        val bepinexDirectory = File(gameRoot, "BepInEx")
+        val dotnetDirectory = File(appRuntimeRoot, "dotnet")
+        val externalRuntimeBytes = runtimeSizes?.let { sizes ->
+            if (isRuntimeArchiveInstalled(bepinexDirectory, "BepInEx-arm64.zip", sizes.bepinexSha256)) {
+                0L
+            } else {
+                sizes.bepinexBytes
+            }
+        }
+        val appRuntimeBytes = runtimeSizes?.let { sizes ->
+            if (isRuntimeArchiveInstalled(dotnetDirectory, "dotnet-arm64.zip", sizes.dotnetSha256)) {
+                0L
+            } else {
+                sizes.dotnetBytes
+            }
+        }
+
         val inventory = runCatching { inspectAssets(apkPaths) }.getOrNull()
-            ?: return FusionCoreRuntimeStorageAnalyzer.analyze(
+        if (inventory == null) {
+            return FusionCoreRuntimeStorageAnalyzer.analyze(
                 FusionCoreRuntimeStorageEvidence(
                     externalMounted = externalMounted,
-                    externalWritable = externalMounted && probeWritable(fusionRoot),
-                    appStorageWritable = probeWritable(appRuntimeRoot),
+                    externalWritable = externalWritable,
+                    appStorageWritable = appStorageWritable,
                     assetBytesToCopy = null,
                     externalAvailableBytes = availableBytes(externalRoot),
                     appAvailableBytes = availableBytes(appRuntimeRoot),
+                    externalRuntimeBytes = externalRuntimeBytes,
+                    appRuntimeBytes = appRuntimeBytes
                 )
             )
+        }
 
-        val assetCache = File(
-            File(fusionRoot, gamePackageName),
-            "Assets/.fusion_copied"
-        )
-        val cacheMatches = markerMatches(assetCache, inventory.fingerprint)
+        val assetCache = File(gameRoot, "Assets")
+        val cacheMatches = isCompleteAssetCache(assetCache, inventory)
         return FusionCoreRuntimeStorageAnalyzer.analyze(
             FusionCoreRuntimeStorageEvidence(
                 externalMounted = externalMounted,
-                externalWritable = externalMounted && probeWritable(fusionRoot),
-                appStorageWritable = probeWritable(appRuntimeRoot),
+                externalWritable = externalWritable,
+                appStorageWritable = appStorageWritable,
                 assetBytesToCopy = if (cacheMatches) 0L else inventory.totalBytes,
                 externalAvailableBytes = availableBytes(externalRoot),
-                appAvailableBytes = availableBytes(appRuntimeRoot)
+                appAvailableBytes = availableBytes(appRuntimeRoot),
+                externalRuntimeBytes = externalRuntimeBytes,
+                appRuntimeBytes = appRuntimeBytes
             )
+        )
+    }
+
+    private fun readRuntimeArchiveSizes(context: Context): RuntimeArchiveSizes? = runCatching {
+        val properties = Properties()
+        context.assets.open(RUNTIME_METADATA_ASSET).use { input ->
+            properties.load(input)
+        }
+        require(properties.getProperty("format_version") == "1")
+        val bepinex = properties.getProperty("bepinex_uncompressed_bytes")?.toLongOrNull()
+            ?: return@runCatching null
+        val dotnet = properties.getProperty("dotnet_uncompressed_bytes")?.toLongOrNull()
+            ?: return@runCatching null
+        val bepinexHash = parseSha256(properties.getProperty("bepinex_sha256"))
+            ?: return@runCatching null
+        val dotnetHash = parseSha256(properties.getProperty("dotnet_sha256"))
+            ?: return@runCatching null
+        require(bepinex >= 0L && dotnet >= 0L)
+        RuntimeArchiveSizes(bepinex, dotnet, bepinexHash, dotnetHash)
+    }.getOrNull()
+
+    private fun parseSha256(value: String?): ByteArray? {
+        if (value == null || value.length != 64 ||
+            !value.all { it in '0'..'9' || it in 'a'..'f' }
+        ) {
+            return null
+        }
+        return runCatching {
+            ByteArray(32) { index ->
+                value.substring(index * 2, index * 2 + 2).toInt(16).toByte()
+            }
+        }.getOrNull()
+    }
+
+    private fun isRuntimeArchiveInstalled(
+        directory: File,
+        assetName: String,
+        expectedHash: ByteArray
+    ): Boolean {
+        val safeAssetName = assetName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val markerName = ".fusioncore-" + safeAssetName + ".manifest"
+        return dev.allofus.fusioncore.tools.SafeRuntimeArchiveInstaller.isInstalled(
+            directory,
+            markerName,
+            expectedHash
         )
     }
 
     private fun inspectAssets(apkPaths: List<String>): AssetInventory? {
         if (apkPaths.isEmpty()) return null
         val digest = MessageDigest.getInstance("SHA-256")
+        val expectedFiles = LinkedHashMap<String, Long>()
         var totalBytes = 0L
         var foundApk = false
 
@@ -166,24 +266,54 @@ internal object FusionCoreRuntimeStoragePreflight {
             if (!apkFile.isFile) return null
             ZipFile(apkFile).use { zip ->
                 foundApk = true
-                val entries: Enumeration<out ZipEntry> = zip.entries()
+                val entries = zip.entries()
                 while (entries.hasMoreElements()) {
                     val entry = entries.nextElement()
                     if (entry.isDirectory || !entry.name.startsWith("assets/")) continue
                     if (entry.size < 0L || entry.crc < 0L) return null
                     if (totalBytes > Long.MAX_VALUE - entry.size) return null
                     totalBytes += entry.size
+                    val relative = entry.name.removePrefix("assets/")
+                    if (!isSafeRelativePath(relative)) return null
+                    expectedFiles[relative] = entry.size
                     val record = entry.name + "\u0000" + entry.size + ":" + entry.crc + "\u0000"
                     digest.update(record.toByteArray(Charsets.UTF_8))
                 }
             }
         }
-        return if (foundApk) AssetInventory(totalBytes, digest.digest()) else null
+        return if (foundApk && expectedFiles.isNotEmpty()) {
+            AssetInventory(totalBytes, digest.digest(), expectedFiles)
+        } else {
+            null
+        }
     }
 
-    private fun markerMatches(marker: File, expected: ByteArray): Boolean {
-        if (!marker.isFile || marker.length() != expected.size.toLong()) return false
-        return runCatching { marker.readBytes().contentEquals(expected) }.getOrDefault(false)
+    private fun isCompleteAssetCache(assetRoot: File, inventory: AssetInventory): Boolean {
+        if (Files.isSymbolicLink(assetRoot.toPath())) return false
+        val marker = File(assetRoot, ".fusion_copied")
+        if (Files.isSymbolicLink(marker.toPath()) || !marker.isFile ||
+            marker.length() != inventory.fingerprint.size.toLong()
+        ) return false
+        val actualFingerprint = runCatching { marker.readBytes() }.getOrNull() ?: return false
+        if (!MessageDigest.isEqual(inventory.fingerprint, actualFingerprint)) return false
+
+        val canonicalRoot = runCatching { assetRoot.canonicalPath + File.separator }.getOrNull()
+            ?: return false
+        return inventory.expectedFiles.all { (relative, expectedSize) ->
+            runCatching {
+                val target = File(assetRoot, relative)
+                target.canonicalPath.startsWith(canonicalRoot) &&
+                    target.isFile &&
+                    target.length() == expectedSize
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun isSafeRelativePath(relative: String): Boolean {
+        if (relative.isEmpty() || relative.startsWith("/") ||
+            relative.contains('\\') || relative.contains('\u0000') || relative.contains(':')
+        ) return false
+        return relative.split('/').all { it.isNotEmpty() && it != "." && it != ".." }
     }
 
     private fun probeWritable(directory: File): Boolean {

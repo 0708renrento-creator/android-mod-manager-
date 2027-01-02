@@ -1,6 +1,15 @@
-# Among Us MOD Manager (Android) — Phase 40
+# Among Us MOD Manager (Android) — Phase 41
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
+
+## Phase 41 — Crash-safe FusionCore preparation
+- Builds Unity game assets in a separate staging directory, verifies each copied file by size and CRC, then swaps the complete cache into place. An interrupted swap is recovered on the next launch without wiping the previous valid cache.
+- Extracts the embedded BepInEx and .NET archives into a staging area, verifies ZIP entry sizes and CRCs, atomically replaces each file, and writes a completion manifest only after all entries succeed. Failed/incomplete extraction is retried rather than treated as installed.
+- Preserves existing BepInEx configuration files and leaves MOD plugin folders untouched; it does not clean user plugin/config directories.
+- Generates embedded runtime expansion-size metadata from the exact pinned archives during the build. Launch preflight now includes game Assets, BepInEx expansion, .NET expansion, and safety headroom.
+- Adds regression tests for interrupted asset swaps, missing extracted files, path traversal, manifest collisions, user config/plugin preservation, and symlink-safe staging cleanup.
+- No Room schema, import registry, profile, backup format, or MOD ownership migration.
+
 
 ## Implemented
 

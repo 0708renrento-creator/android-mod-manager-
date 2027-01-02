@@ -32,6 +32,7 @@ enum class FusionCoreRuntimeLaunchResult {
     STORAGE_NOT_WRITABLE,
     APP_STORAGE_NOT_WRITABLE,
     STORAGE_ASSET_SIZE_UNKNOWN,
+    RUNTIME_ARCHIVE_SIZE_UNKNOWN,
     EXTERNAL_SPACE_INSUFFICIENT,
     APP_SPACE_INSUFFICIENT,
     STORAGE_PREFLIGHT_FAILED,
@@ -112,6 +113,8 @@ class FusionCoreRuntimeHost(context: Context) {
                         FusionCoreRuntimeLaunchResult.APP_STORAGE_NOT_WRITABLE
                     FusionCoreRuntimeStorageStatus.ASSET_SIZE_UNKNOWN ->
                         FusionCoreRuntimeLaunchResult.STORAGE_ASSET_SIZE_UNKNOWN
+                    FusionCoreRuntimeStorageStatus.RUNTIME_ARCHIVE_SIZE_UNKNOWN ->
+                        FusionCoreRuntimeLaunchResult.RUNTIME_ARCHIVE_SIZE_UNKNOWN
                     FusionCoreRuntimeStorageStatus.EXTERNAL_SPACE_INSUFFICIENT ->
                         FusionCoreRuntimeLaunchResult.EXTERNAL_SPACE_INSUFFICIENT
                     FusionCoreRuntimeStorageStatus.APP_SPACE_INSUFFICIENT ->
