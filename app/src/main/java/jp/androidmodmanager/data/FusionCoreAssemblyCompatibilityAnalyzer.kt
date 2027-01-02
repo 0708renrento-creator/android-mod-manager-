@@ -21,7 +21,9 @@ data class FusionCorePluginAssembly(
     val typeReferences: List<AssemblyTypeReferenceEvidence> = emptyList(),
     val memberReferences: List<AssemblyMemberReferenceEvidence> = emptyList(),
     val typeDefinitions: List<AssemblyTypeDefinitionEvidence> = emptyList(),
-    val apiSurfaceComplete: Boolean = true
+    val apiSurfaceComplete: Boolean = true,
+    val targetFrameworkMonikers: List<String> = emptyList(),
+    val pinvokeMethodCount: Int? = null
 )
 
 enum class AssemblyDependencyFindingType {
@@ -72,7 +74,8 @@ data class FusionCoreAssemblyCompatibilityReport(
     val uninspectedFiles: List<String>,
     val searchedFolders: List<String>,
     val scanTruncated: Boolean,
-    val scannedAt: Long
+    val scannedAt: Long,
+    val snrReadiness: FusionCoreSNRReadinessReport? = null
 )
 
 /**
@@ -332,6 +335,15 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
             ).joinToString("|")
         }.take(MAX_FINDINGS)
 
+        val snrReadiness = FusionCoreSNRReadinessAnalyzer.analyze(
+            runtimeAssemblies = runtimeAssemblies,
+            pluginAssemblies = pluginAssemblies,
+            dependencyFindings = distinctFindings,
+            apiFindings = distinctApiFindings,
+            uninspectedFiles = uninspectedFiles,
+            scanTruncated = scanTruncated
+        )
+
         val parsedRuntime = runtimeAssemblies.size
         val parsedPlugins = pluginAssemblies.count { it.metadataParsed }
         val unparsedPlugins = pluginAssemblies.count { !it.metadataParsed }
@@ -395,7 +407,8 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
             uninspectedFiles = uninspectedFiles.distinct().take(MAX_UNINSPECTED_FILES),
             searchedFolders = searchedFolders.distinct().take(MAX_SEARCHED_FOLDERS),
             scanTruncated = scanTruncated,
-            scannedAt = scannedAt
+            scannedAt = scannedAt,
+            snrReadiness = snrReadiness
         )
     }
 
