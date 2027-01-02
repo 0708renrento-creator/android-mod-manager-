@@ -214,8 +214,8 @@ object DependencyGraphBuilder {
             metadata.detectedFormat.contains("windows pe", ignoreCase = true) ||
             metadata.detectedComponents.contains(".dll", ignoreCase = true)
 
-    private val SUPPORTED_TYPES = setOf("DLL", "ZIP", "APK", "JSON", "XML", "ARCHIVE")
-    private val DEPENDENCY_TYPES = setOf("ZIP", "APK", "JSON", "XML", "ARCHIVE")
+    private val SUPPORTED_TYPES = setOf("DLL", "ZIP", "AUMOD", "APK", "JSON", "XML", "ARCHIVE")
+    private val DEPENDENCY_TYPES = setOf("ZIP", "AUMOD", "APK", "JSON", "XML", "ARCHIVE")
     private const val MAX_DEPENDENCIES_PER_FILE = 500
     private const val MAX_GRAPH_NODES = 500
     private const val MAX_GRAPH_EDGES = 1_000
