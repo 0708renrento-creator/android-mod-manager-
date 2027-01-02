@@ -160,18 +160,28 @@ class FusionCoreAssemblyCompatibilityAnalyzerTest {
     }
 
     @Test
-    fun methodAndTypePresentDoesNotProduceApiFinding() {
+    fun methodAndTypePresentWithMatchingSignatureDoesNotProduceApiFinding() {
         val runtime = listOf(identity(
             "BepInEx.Unity.IL2CPP",
             "6.0.0.0",
             "core/BepInEx.Unity.IL2CPP.dll",
-            types = listOf(type("BepInEx.Logger", methods = listOf("LogInfo")))
+            types = listOf(AssemblyTypeDefinitionEvidence(
+                fullName = "BepInEx.Logger",
+                methodNames = listOf("LogInfo"),
+                fieldNames = emptyList(),
+                methods = listOf(AssemblyMethodDefinitionEvidence("LogInfo", "method[cc=0;generic=0;hasThis=false;explicitThis=false;sentinel=false;return=void;parameters=]", true))
+            ))
         ))
         val plugins = listOf(plugin(
             "plugins/SNR/SuperNewRoles.dll",
             refs = emptyList(),
             typeRefs = listOf(typeRef("BepInEx.Logger", "BepInEx.Unity.IL2CPP")),
-            members = listOf(member("BepInEx.Logger", "BepInEx.Unity.IL2CPP", "LogInfo"))
+            members = listOf(member(
+                "BepInEx.Logger",
+                "BepInEx.Unity.IL2CPP",
+                "LogInfo",
+                signature = "method[cc=0;generic=0;hasThis=false;explicitThis=false;sentinel=false;return=void;parameters=]"
+            ))
         ))
 
         val report = analyze(runtime, plugins)
