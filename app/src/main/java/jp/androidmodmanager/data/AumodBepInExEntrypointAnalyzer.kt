@@ -71,6 +71,7 @@ internal object AumodBepInExEntrypointAnalyzer {
             )
 
         val evidenceByAssemblyName = linkedMapOf<String, ManagedAssemblyMetadataEvidence>()
+        var entryEvidence: ManagedAssemblyMetadataEvidence? = null
         var totalRead = 0L
         try {
             ZipFile(archiveFile).use { zip ->
@@ -136,6 +137,7 @@ internal object AumodBepInExEntrypointAnalyzer {
                             "BepInExプラグイン型の継承関係を完全に検証できませんでした：${declaration.path}"
                         )
                     }
+                    if (declaration.path == entryPath) entryEvidence = evidence
                     val key = evidence.assemblyName.lowercase(Locale.ROOT)
                     if (evidenceByAssemblyName.put(key, evidence) != null) {
                         return report(
@@ -152,32 +154,17 @@ internal object AumodBepInExEntrypointAnalyzer {
             )
         }
 
-        val entryEvidence = inspection.manifest.files
-            .singleOrNull { it.path == entryPath }
-            ?.let { declaration ->
-                // Assembly names come from metadata, not from filenames.
-                evidenceByAssemblyName.values.firstOrNull { evidence ->
-                    evidence.assemblyName?.equals(
-                        declaration.path.substringAfterLast('/').substringBeforeLast('.'),
-                        ignoreCase = true
-                    ) == true
-                }
-            }
-            ?: run {
-                // The assembly's internal identity may differ from its file name.
-                // Resolve the unique metadata set containing the entrypoint's type rows by
-                // re-reading the entrypoint path directly, bounded by the same limit.
-                readEntrypointEvidence(archiveFile, entryDeclaration)
-            }
+        val entryMetadata = entryEvidence
 
-        if (entryEvidence == null || !entryEvidence.metadataParsed || !entryEvidence.apiSurfaceComplete) {
+
+        if (entryMetadata == null || !entryMetadata.metadataParsed || !entryMetadata.apiSurfaceComplete) {
             return report(
                 AumodEntrypointStatus.ENTRYPOINT_METADATA_UNKNOWN,
                 "entryAssemblyのCLR metadataを完全に確認できませんでした。"
             )
         }
 
-        val pluginAttributeTypes = entryEvidence.bepInPluginAttributedTypeNames.toSet()
+        val pluginAttributeTypes = entryMetadata.bepInPluginAttributedTypeNames.toSet()
         if (pluginAttributeTypes.isEmpty()) {
             return report(
                 AumodEntrypointStatus.BEPINPLUGIN_ATTRIBUTE_MISSING,
@@ -185,7 +172,7 @@ internal object AumodBepInExEntrypointAnalyzer {
             )
         }
 
-        val candidates = entryEvidence.typeDefinitions.filter {
+        val candidates = entryMetadata.typeDefinitions.filter {
             it.fullName in pluginAttributeTypes && !it.isAbstract && !it.isInterface
         }
         if (candidates.isEmpty()) {
@@ -199,7 +186,7 @@ internal object AumodBepInExEntrypointAnalyzer {
         val verified = mutableListOf<String>()
         var unknown = false
         candidates.forEach { candidate ->
-            when (inheritsBasePlugin(entryEvidence, candidate, allEvidence, mutableSetOf(), 0)) {
+            when (inheritsBasePlugin(entryMetadata, candidate, allEvidence, mutableSetOf(), 0)) {
                 InheritanceResult.YES -> verified += candidate.fullName
                 InheritanceResult.UNKNOWN -> unknown = true
                 InheritanceResult.NO -> Unit
@@ -308,31 +295,6 @@ internal object AumodBepInExEntrypointAnalyzer {
             ?: return InheritanceResult.UNKNOWN
         return inheritsBasePlugin(owner, parent, assemblies, visited, depth + 1)
     }
-
-    private fun readEntrypointEvidence(
-        archiveFile: File,
-        declaration: AumodFileDeclaration
-    ): ManagedAssemblyMetadataEvidence? = runCatching {
-        ZipFile(archiveFile).use { zip ->
-            val entry = zip.getEntry(declaration.path) ?: return null
-            if (entry.size !in 1L..MAX_SINGLE_ASSEMBLY_BYTES) return null
-            val bytes = zip.getInputStream(entry).use { input ->
-                val output = ByteArrayOutputStream()
-                val buffer = ByteArray(32 * 1024)
-                var total = 0L
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    if (count == 0) continue
-                    total += count
-                    if (total > MAX_SINGLE_ASSEMBLY_BYTES) return null
-                    output.write(buffer, 0, count)
-                }
-                output.toByteArray()
-            }
-            ManagedAssemblyMetadataInspector.inspect(bytes)
-        }
-    }.getOrNull()
 
     private fun report(
         status: AumodEntrypointStatus,
