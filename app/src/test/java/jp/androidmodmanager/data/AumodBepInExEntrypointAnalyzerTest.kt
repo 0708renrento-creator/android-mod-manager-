@@ -55,6 +55,16 @@ class AumodBepInExEntrypointAnalyzerTest {
     }
 
     @Test
+    fun acceptsNonPublicPluginTypeWhenItHasPublicParameterlessConstructor() {
+        val plugin = type("InternalPlugin", "BepInEx.Unity.IL2CPP.BasePlugin", "BepInEx.Unity.IL2CPP")
+            .copy(isPublic = false)
+        val report = AumodBepInExEntrypointAnalyzer.analyzeMetadata(
+            metadata("SampleMod", plugin, listOf("InternalPlugin"))
+        )
+        assertEquals(AumodEntrypointStatus.VERIFIED_BEPINEX_IL2CPP_PLUGIN, report.status)
+    }
+
+    @Test
     fun rejectsPluginWithoutPublicParameterlessConstructor() {
         val plugin = type(
             "Plugin",
