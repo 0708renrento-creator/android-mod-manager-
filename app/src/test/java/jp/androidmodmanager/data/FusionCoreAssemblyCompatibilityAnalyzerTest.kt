@@ -179,6 +179,29 @@ class FusionCoreAssemblyCompatibilityAnalyzerTest {
         assertTrue(report.apiFindings.isEmpty())
     }
 
+    @Test
+    fun truncatedRuntimeApiSurfaceDoesNotProduceFalseMissingTypeFinding() {
+        val runtime = listOf(
+            FusionCoreAssemblyIdentity(
+                name = "BepInEx.Unity.IL2CPP",
+                version = "6.0.0.0",
+                relativePath = "core/BepInEx.Unity.IL2CPP.dll",
+                isPlugin = false,
+                typeDefinitions = emptyList(),
+                apiSurfaceComplete = false
+            )
+        )
+        val plugins = listOf(plugin(
+            "plugins/SNR/SuperNewRoles.dll",
+            refs = emptyList(),
+            typeRefs = listOf(typeRef("BepInEx.MissingType", "BepInEx.Unity.IL2CPP"))
+        ))
+
+        val report = analyze(runtime, plugins)
+
+        assertTrue(report.apiFindings.isEmpty())
+    }
+
     private fun analyze(
         runtime: List<FusionCoreAssemblyIdentity>,
         plugins: List<FusionCorePluginAssembly>
