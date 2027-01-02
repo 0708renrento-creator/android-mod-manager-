@@ -393,7 +393,7 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 
 - Records each embedded-runtime launch request, the result of the manager's preflight checks, and the time Android accepted the internal Bootstrap Activity start request.
 - Correlates that request with the selected BepInEx LogOutput.log modification time. A log older than the current request is explicitly treated as stale, and SAF providers without a usable timestamp remain Unknown.
-- Separates launch-request failure, activity-start acceptance, post-request log update, and Chainloader startup complete. The UI no longer treats startActivity() returning as proof that the loader or game started.
+- Separates launch-request failure, activity-start acceptance, post-request log update, and a Chainloader initialized → startup complete sequence in the current log segment. An old completion line without a current initialization marker is not accepted. The UI no longer treats startActivity() returning as proof that the loader or game started.
 - Preserves the old sanitized display-name plus 8-character SHA-256 prefix package root when a prior managed install is found. The existing root is reused only when its ownership record exactly matches the staged package paths, sizes, hashes, and every recorded on-disk file hash.
 - Stops safely if an old folder is untracked, its registry entry is orphaned, the legacy and full-hash folders both exist, or any content differs. It never auto-merges, overwrites, or deletes unknown files. New installs continue to use mod-<full SHA-256>.
 - Refreshes the existing legacy ownership record's MOD metadata without claiming extra user-added files. No Room schema migration and no change to old app-private data.
