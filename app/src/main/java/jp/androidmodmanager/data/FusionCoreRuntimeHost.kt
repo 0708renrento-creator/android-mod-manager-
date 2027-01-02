@@ -1,6 +1,7 @@
 package jp.androidmodmanager.data
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -15,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 enum class FusionCoreRuntimeLaunchResult {
     STARTED,
@@ -47,6 +49,12 @@ class FusionCoreRuntimeHost(context: Context) {
         }
         return try {
             withContext(Dispatchers.IO) {
+                if (isRuntimeProcessRunning() ||
+                    SystemClock.elapsedRealtime() < launchCooldownUntilElapsedMs.get()
+                ) {
+                    return@withContext FusionCoreRuntimeLaunchResult.ALREADY_LAUNCHING
+                }
+
                 val sessionId = UUID.randomUUID().toString()
                 RuntimeEvidence.startSession(appContext, sessionId)
 
@@ -128,6 +136,9 @@ class FusionCoreRuntimeHost(context: Context) {
                     withContext(Dispatchers.Main) {
                         appContext.startActivity(intent)
                     }
+                    launchCooldownUntilElapsedMs.set(
+                        SystemClock.elapsedRealtime() + LAUNCH_ACCEPT_COOLDOWN_MS
+                    )
                     RuntimeEvidence.recordCurrent(
                         "BOOTSTRAP_START_ACCEPTED",
                         "Android accepted startActivity after storage preflight"
@@ -143,6 +154,15 @@ class FusionCoreRuntimeHost(context: Context) {
         } finally {
             launchInProgress.set(false)
         }
+    }
+
+    private fun isRuntimeProcessRunning(): Boolean {
+        val manager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return false
+        val processNames = manager.runningAppProcesses
+            ?.mapNotNull { it.processName }
+            .orEmpty()
+        return FusionCoreRuntimeProcessIdentity.isRunning(appContext.packageName, processNames)
     }
 
     private fun recordFailure(
@@ -195,6 +215,18 @@ class FusionCoreRuntimeHost(context: Context) {
         null
     }
     companion object {
+        private const val LAUNCH_ACCEPT_COOLDOWN_MS = 8_000L
         private val launchInProgress = AtomicBoolean(false)
+        private val launchCooldownUntilElapsedMs = AtomicLong(0L)
     }
+}
+
+internal object FusionCoreRuntimeProcessIdentity {
+    const val PROCESS_SUFFIX = ":fusion_runtime"
+
+    fun processName(packageName: String): String = packageName + PROCESS_SUFFIX
+
+    fun isRunning(packageName: String, runningProcessNames: Collection<String>): Boolean =
+        processName(packageName) in runningProcessNames
+}
 }
