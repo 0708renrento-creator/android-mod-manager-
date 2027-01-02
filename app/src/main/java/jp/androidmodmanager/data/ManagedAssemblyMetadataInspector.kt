@@ -31,7 +31,9 @@ data class AssemblyMemberReferenceEvidence(
 data class AssemblyMethodDefinitionEvidence(
     val name: String,
     val normalizedSignature: String?,
-    val externallyVisible: Boolean
+    val externallyVisible: Boolean,
+    val isPublic: Boolean = false,
+    val isStatic: Boolean = false
 )
 
 data class AssemblyFieldDefinitionEvidence(
@@ -50,7 +52,8 @@ data class AssemblyTypeDefinitionEvidence(
     val baseTypeAssemblyName: String? = null,
     val isAbstract: Boolean = false,
     val isInterface: Boolean = false,
-    val baseTypeIsUnknown: Boolean = false
+    val baseTypeIsUnknown: Boolean = false,
+    val isPublic: Boolean = false
 )
 
 data class ManagedAssemblyMetadataEvidence(
@@ -716,6 +719,7 @@ object ManagedAssemblyMetadataInspector {
             val extendsCodedIndex: Int,
             val baseTypeIsUnknown: Boolean,
             val isAbstract: Boolean,
+            val isPublic: Boolean,
             val isInterface: Boolean
         )
         val rawTypes = mutableListOf<RawType>()
@@ -738,7 +742,8 @@ object ManagedAssemblyMetadataInspector {
                 extendsCodedIndex = extends,
                 baseTypeIsUnknown = extends != 0 && (extends and 0x3) !in setOf(0, 1),
                 isAbstract = (flags and 0x80) != 0,
-                isInterface = (flags and 0x20) != 0
+                isInterface = (flags and 0x20) != 0,
+                isPublic = (flags and 0x7) in setOf(1, 2)
             )
         }
 
@@ -797,7 +802,9 @@ object ManagedAssemblyMetadataInspector {
                 normalizedSignature = normalizeMemberSignature(
                     rawSignature, AssemblyMemberKind.METHOD, typeReferences, typeDefinitionNames, ownAssemblyName
                 ),
-                externallyVisible = (flags and 0x7) in setOf(4, 5, 6)
+                externallyVisible = (flags and 0x7) in setOf(4, 5, 6),
+                isPublic = (flags and 0x7) == 6,
+                isStatic = (flags and 0x10) != 0
             )
         }
 
@@ -827,7 +834,8 @@ object ManagedAssemblyMetadataInspector {
                         baseTypeAssemblyName = base?.second,
                         isAbstract = type.isAbstract,
                         isInterface = type.isInterface,
-                        baseTypeIsUnknown = type.extendsCodedIndex != 0 && base == null
+                        baseTypeIsUnknown = type.extendsCodedIndex != 0 && base == null,
+                        isPublic = type.isPublic
                     )
                 )
             }
