@@ -129,7 +129,7 @@ class FusionCoreRuntimeLaunchEvidenceTest {
         event("GAME_ACTIVITY_RESUMED", 10_400L, "com.innersloth.spacemafia.UnityPlayerActivity")
 
     private fun event(type: String, time: Long, detail: String = "", session: String = this.session) =
-        "$time\t1234\t$session\t$type\t$detail"
+        "$time\t1234\t$session\t$type\t$detail\n"
 
     private fun analyze(events: String, logModified: Long?, chainloaderComplete: Boolean) =
         FusionCoreRuntimeLaunchEvidenceAnalyzer.analyze(events, logModified, chainloaderComplete)
