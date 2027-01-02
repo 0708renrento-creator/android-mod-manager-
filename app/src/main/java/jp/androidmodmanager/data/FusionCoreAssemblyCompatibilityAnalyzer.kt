@@ -179,9 +179,11 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
                     normalize(it.name) == normalize(targetAssembly)
                 }
                 val inspectedTarget = targetAssemblies.isNotEmpty() && targetAssemblies.all { available ->
-                    available.isPlugin
-                        ? pluginAssemblies.firstOrNull { it.relativePath == available.relativePath }?.apiSurfaceComplete == true
-                        : runtimeAssemblies.firstOrNull { it.relativePath == available.relativePath }?.apiSurfaceComplete == true
+                    if (available.isPlugin) {
+                        pluginAssemblies.firstOrNull { it.relativePath == available.relativePath }?.apiSurfaceComplete == true
+                    } else {
+                        runtimeAssemblies.firstOrNull { it.relativePath == available.relativePath }?.apiSurfaceComplete == true
+                    }
                 }
                 if (matchingTypes.isEmpty() && inspectedTarget) {
                     apiFindings += FusionCoreApiFinding(
