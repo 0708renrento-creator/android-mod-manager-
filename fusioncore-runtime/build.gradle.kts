@@ -66,8 +66,9 @@ android {
 
     externalNativeBuild {
         cmake {
-            path = upstreamMain.resolve("jni/CMakeLists.txt")
+            path = file("src/main/jni/CMakeLists.txt")
             version = "3.22.1"
+            arguments += listOf("-DUPSTREAM_JNI_DIR=${upstreamMain.resolve("jni").absolutePath}")
         }
     }
 
