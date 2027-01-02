@@ -267,7 +267,9 @@ class FusionCoreIntegration(private val context: Context) {
                                             typeReferences = evidence.typeReferences,
                                             memberReferences = evidence.memberReferences,
                                             typeDefinitions = evidence.typeDefinitions,
-                                            apiSurfaceComplete = evidence.apiSurfaceComplete
+                                            apiSurfaceComplete = evidence.apiSurfaceComplete,
+                                            targetFrameworkMonikers = evidence.targetFrameworkMonikers,
+                                            pinvokeMethodCount = evidence.pinvokeMethodCount
                                         )
                                     } else if (parsed) {
                                         runtimeAssemblies += FusionCoreAssemblyIdentity(
