@@ -11,6 +11,7 @@ import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -540,7 +541,7 @@ class FusionCoreIntegration(private val context: Context) {
         val issues: List<CompatibilityIssue>,
         val inspectedSnapshots: List<FusionCoreModSnapshot>,
         val uninspectedManagedModCount: Int,
-        val untrackedExternalModCount: Int
+        val untrackedExternalModCount: Int?
     )
 
     private fun deploymentPreflight(
@@ -609,18 +610,28 @@ class FusionCoreIntegration(private val context: Context) {
 
     private fun countUntrackedExternalPluginRoots(
         records: List<FusionCoreManagedInstall>
-    ): Int {
-        val root = runCatching { findPluginsDirectory(resolveStorageRoot()) }.getOrNull()
-            ?: return 0
+    ): Int? {
+        val pluginRoot = try {
+            findPluginsDirectory(resolveStorageRoot())
+        } catch (_: Exception) {
+            return null
+        } ?: return 0
+        val children = runCatching { pluginRoot.listFiles().toList() }.getOrNull() ?: return null
         val managedRoots = records.map { it.rootPath }.toSet()
-        return runCatching {
-            root.listFiles().count { child ->
-                val name = child.name.orEmpty()
-                val containsPlugin = (child.isFile && name.endsWith(".dll", ignoreCase = true)) ||
-                    (child.isDirectory && summarizePluginTree(child).containsDll)
-                containsPlugin && name !in managedRoots
-            }
-        }.getOrDefault(0)
+        var uncertain = false
+        var count = 0
+        children.forEach { child ->
+            val name = child.name.orEmpty()
+            val containsPlugin = if (child.isFile && name.endsWith(".dll", ignoreCase = true)) {
+                true
+            } else if (child.isDirectory) {
+                val summary = summarizePluginTree(child)
+                if (summary.truncated) uncertain = true
+                summary.containsDll
+            } else false
+            if (containsPlugin && name !in managedRoots) count++
+        }
+        return if (uncertain) null else count
     }
 
     private fun readManagedInstallRecords(): List<FusionCoreManagedInstall> {

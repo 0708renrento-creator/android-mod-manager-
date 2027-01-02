@@ -54,7 +54,7 @@ data class FusionCoreCoexistenceResult(
     val issues: List<CompatibilityIssue>,
     val inspectedManagedModCount: Int,
     val uninspectedManagedModCount: Int,
-    val untrackedExternalModCount: Int
+    val untrackedExternalModCount: Int?
 )
 
 object FusionCoreCoexistenceAnalyzer {
@@ -64,7 +64,7 @@ object FusionCoreCoexistenceAnalyzer {
         incoming: FusionCoreModSnapshot,
         installed: List<FusionCoreModSnapshot>,
         uninspectedManagedModCount: Int = 0,
-        untrackedExternalModCount: Int = 0,
+        untrackedExternalModCount: Int? = 0,
         installedGameVersion: String? = null
     ): FusionCoreCoexistenceResult {
         val issues = mutableListOf<CompatibilityIssue>()
@@ -176,11 +176,17 @@ object FusionCoreCoexistenceAnalyzer {
                 "旧バージョンで導入したMODまたはMOD IDのない導入記録が ${uninspectedManagedModCount}件あります。既存MODの説明と対応版を確認してください。"
             )
         }
-        if (untrackedExternalModCount > 0) {
+        if (untrackedExternalModCount == null) {
+            issues += CompatibilityIssue(
+                DiagnosticLevel.UNKNOWN,
+                "外部MODを確認できません",
+                "FusionCoreのpluginsフォルダーを完全に読み取れなかったため、手動導入MODの有無を判定できません。保存先の読み取り権限を確認してください。"
+            )
+        } else if (untrackedExternalModCount > 0) {
             issues += CompatibilityIssue(
                 DiagnosticLevel.UNKNOWN,
                 "手動導入MODは自動照合できません",
-                "このアプリ以外から導入されたMODが ${untrackedExternalModCount}件あります。管理記録がないため、競合・依存関係を確認できません。"
+                "このアプリ以外から導入されたMODが " + untrackedExternalModCount + "件あります。管理記録がないため、競合・依存関係を確認できません。"
             )
         }
 

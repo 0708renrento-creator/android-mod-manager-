@@ -19,7 +19,7 @@ data class FusionCoreDeploymentPreflight(
     val issues: List<CompatibilityIssue>,
     val inspectedManagedModCount: Int = 0,
     val uninspectedManagedModCount: Int = 0,
-    val untrackedExternalModCount: Int = 0
+    val untrackedExternalModCount: Int? = 0
 ) {
     val blocksInstallation: Boolean
         get() = state == CompatibilityState.INCOMPATIBLE
@@ -36,7 +36,7 @@ object FusionCoreDeploymentAnalyzer {
         installedGameVersion: String?,
         installedMods: List<FusionCoreModSnapshot> = emptyList(),
         uninspectedManagedModCount: Int = 0,
-        untrackedExternalModCount: Int = 0
+        untrackedExternalModCount: Int? = 0
     ): FusionCoreDeploymentPreflight {
         val issues = mutableListOf<CompatibilityIssue>()
 

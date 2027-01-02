@@ -124,4 +124,17 @@ class FusionCoreCoexistenceAnalyzerTest {
         assertFalse(result.issues.any { it.level == DiagnosticLevel.BLOCKING })
         assertTrue(result.issues.any { it.title == "MOD名が重複しています" })
     }
+
+    @Test
+    fun unavailableExternalInventoryIsReportedAsUnknownNotZero() {
+        val result = FusionCoreCoexistenceAnalyzer.inspect(
+            incoming = mod("alpha"),
+            installed = emptyList(),
+            untrackedExternalModCount = null
+        )
+        assertEquals(null, result.untrackedExternalModCount)
+        assertTrue(result.issues.any { it.title == "外部MODを確認できません" })
+        assertFalse(result.issues.any { it.level == DiagnosticLevel.BLOCKING })
+    }
+
 }
