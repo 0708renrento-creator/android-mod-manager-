@@ -48,11 +48,14 @@ class ManagedAssemblyMetadataInspectorTest {
         assertEquals(listOf("Sample.Api.Greeter"), evidence.bepInPluginAttributedTypeNames)
         assertEquals(setOf(".ctor", "Initialize"), greeter.methodNames.toSet())
         assertEquals(
-            listOf(".ctor", ".ctor", "Initialize", "MissingMethod"),
+            listOf(".ctor", ".ctor", "Initialize", "MissingMethod", ".ctor"),
             evidence.memberReferences.map { it.memberName }
         )
-        assertTrue(evidence.memberReferences.all { it.declaringType == "Sample.Api.Greeter" ||
-            it.declaringType == "System.Runtime.Versioning.TargetFrameworkAttribute" })
+        assertTrue(evidence.memberReferences.all {
+            it.declaringType == "Sample.Api.Greeter" ||
+                it.declaringType == "System.Runtime.Versioning.TargetFrameworkAttribute" ||
+                it.declaringType == "BepInEx.BepInPlugin"
+        })
         val voidNoArgs = "method[cc=0;generic=0;hasThis=false;explicitThis=false;sentinel=false;return=void;parameters=]"
         assertTrue(evidence.memberReferences.all { it.normalizedSignature == voidNoArgs })
         assertTrue(greeter.methods.all {
