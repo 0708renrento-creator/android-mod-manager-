@@ -24,7 +24,11 @@ data class FusionCoreModSnapshot(
                 .distinctBy(::normalizeIdentity)
                 .take(200)
             val detectedDlls = lines
-                .filter { it.startsWith("Managed DLL:", ignoreCase = true) }
+                .filter {
+                    it.startsWith("Managed DLL:", ignoreCase = true) ||
+                        it.startsWith("AUMOD entrypoint:", ignoreCase = true) ||
+                        it.startsWith("AUMOD managed-library:", ignoreCase = true)
+                }
                 .map { it.substringAfter(':').trim().substringAfterLast('/') }
                 .filter { it.endsWith(".dll", ignoreCase = true) }
             val names = (detectedDlls + fallbackDllNames.map { it.substringAfterLast('/') })
