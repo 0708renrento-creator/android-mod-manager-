@@ -1347,7 +1347,7 @@ private fun FusionCoreAssemblyCompatibilityCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("FusionCore DLL依存関係照合", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("core・interop・plugins内のmanaged DLLを読み取り、Assembly名とバージョンを照合します。", color = muted, style = MaterialTheme.typography.bodySmall)
+                    Text("core・interop・plugins内のmanaged DLLを読み取り、Assembly名・型・メソッド参照を照合します。", color = muted, style = MaterialTheme.typography.bodySmall)
                 }
                 OutlinedButton(onClick = onInspect, enabled = storageConfigured && !loading) {
                     Text(if (loading) "照合中…" else "DLLを照合")
@@ -1369,7 +1369,8 @@ private fun FusionCoreAssemblyCompatibilityCard(
                     style = MaterialTheme.typography.bodySmall
                 )
                 else -> {
-                    val hasFindings = report.findings.isNotEmpty() || report.uninspectedFiles.isNotEmpty()
+                    val hasFindings = report.findings.isNotEmpty() || report.apiFindings.isNotEmpty() ||
+                        report.uninspectedFiles.isNotEmpty()
                     Text(
                         report.status,
                         color = if (hasFindings) Color(0xFFFFD58A) else Color(0xFF7DD6C1),
@@ -1403,6 +1404,35 @@ private fun FusionCoreAssemblyCompatibilityCard(
                             Text("ほか " + (report.findings.size - 16) + "件の確認項目があります。", color = muted, style = MaterialTheme.typography.labelSmall)
                         }
                     }
+                    if (report.apiFindings.isNotEmpty()) {
+                        HorizontalDivider(color = Color(0xFF2B3852))
+                        Text("型・メソッドAPIの不一致候補", fontWeight = FontWeight.SemiBold)
+                        report.apiFindings.take(20).forEach { finding ->
+                            val label = when (finding.type) {
+                                jp.androidmodmanager.data.FusionCoreApiFindingType.TYPE_NOT_FOUND_IN_SCANNED_ASSEMBLY -> "参照型が見つからない候補"
+                                jp.androidmodmanager.data.FusionCoreApiFindingType.METHOD_NOT_FOUND_ON_DECLARING_TYPE -> "参照メソッドが見つからない候補"
+                                jp.androidmodmanager.data.FusionCoreApiFindingType.FIELD_NOT_FOUND_ON_DECLARING_TYPE -> "参照フィールドが見つからない候補"
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    label + "： " + finding.declaringType +
+                                        finding.memberName?.let { ".$it" }.orEmpty(),
+                                    color = Color(0xFFFFD58A),
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    finding.pluginFile + " · " + finding.assemblyName,
+                                    color = muted,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Text(finding.note, color = muted, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (report.apiFindings.size > 20) {
+                            Text("ほか " + (report.apiFindings.size - 20) + "件のAPI確認項目があります。", color = muted, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                     if (report.uninspectedFiles.isNotEmpty()) {
                         HorizontalDivider(color = Color(0xFF2B3852))
                         Text("読み取り範囲外・解析できなかったDLL", color = Color(0xFFFFD58A), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
@@ -1419,7 +1449,7 @@ private fun FusionCoreAssemblyCompatibilityCard(
                 }
             }
             Text(
-                "この機能はDLLを実行せずメタデータだけを読み取ります。未検出は欠落確定ではなく、バージョン一致もAPI互換性やゲーム内動作を保証しません。",
+                "DLLは実行せずメタデータだけを読み取ります。メンバー名ベースの一次照合であり、継承・インターフェース・拡張メソッド・オーバーロードのシグネチャは未解決です。不一致候補は実行失敗の確定ではありません。",
                 color = Color(0xFFFFD58A),
                 style = MaterialTheme.typography.labelSmall
             )
@@ -1733,7 +1763,7 @@ private fun SettingsPage(fileCount: Int) {
         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Among Us MOD Manager")
-                Text("Version 0.22.0 · Phase 22", color = muted)
+                Text("Version 0.23.0 · Phase 23", color = muted)
                 Text("保存ファイル：" + fileCount + "件", color = muted)
                 HorizontalDivider(color = Color(0xFF2B3852))
                 Text("保存先：このアプリ専用の内部ストレージ", color = muted, style = MaterialTheme.typography.bodySmall)
