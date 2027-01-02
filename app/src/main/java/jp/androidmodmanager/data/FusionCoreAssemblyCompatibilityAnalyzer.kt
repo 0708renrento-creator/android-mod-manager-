@@ -33,7 +33,11 @@ enum class AssemblyDependencyFindingType {
 enum class FusionCoreApiFindingType {
     TYPE_NOT_FOUND_IN_SCANNED_ASSEMBLY,
     METHOD_NOT_FOUND_ON_DECLARING_TYPE,
-    FIELD_NOT_FOUND_ON_DECLARING_TYPE
+    FIELD_NOT_FOUND_ON_DECLARING_TYPE,
+    METHOD_SIGNATURE_MISMATCH,
+    FIELD_SIGNATURE_MISMATCH,
+    METHOD_NOT_ACCESSIBLE,
+    FIELD_NOT_ACCESSIBLE
 }
 
 data class FusionCoreApiFinding(
@@ -42,7 +46,8 @@ data class FusionCoreApiFinding(
     val declaringType: String,
     val memberName: String?,
     val type: FusionCoreApiFindingType,
-    val note: String
+    val note: String,
+    val requestedSignature: String? = null
 )
 
 data class FusionCoreAssemblyDependencyFinding(
@@ -205,26 +210,103 @@ object FusionCoreAssemblyCompatibilityAnalyzer {
                 val matchingTypes = typeGroups[key].orEmpty()
                 if (matchingTypes.isEmpty()) return@memberLoop
 
-                val memberExists = matchingTypes.any { available ->
-                    when (member.kind) {
-                        AssemblyMemberKind.METHOD -> member.memberName in available.type.methodNames
-                        AssemblyMemberKind.FIELD -> member.memberName in available.type.fieldNames
-                    }
+                val methodCandidates = matchingTypes.flatMap { available ->
+                    available.type.methods.filter { it.name == member.memberName }.map { available to it }
                 }
+                val fieldCandidates = matchingTypes.flatMap { available ->
+                    available.type.fields.filter { it.name == member.memberName }.map { available to it }
+                }
+                val memberExists = when (member.kind) {
+                    AssemblyMemberKind.METHOD -> methodCandidates.isNotEmpty() ||
+                        matchingTypes.any { member.memberName in it.type.methodNames }
+                    AssemblyMemberKind.FIELD -> fieldCandidates.isNotEmpty() ||
+                        matchingTypes.any { member.memberName in it.type.fieldNames }
+                }
+
                 if (!memberExists && matchingTypes.all { it.apiSurfaceComplete }) {
-                    val typeWasParsed = matchingTypes.isNotEmpty()
-                    if (typeWasParsed) {
-                        apiFindings += FusionCoreApiFinding(
-                            pluginFile = plugin.relativePath,
-                            assemblyName = targetAssembly,
-                            declaringType = member.declaringType,
-                            memberName = member.memberName,
-                            type = when (member.kind) {
-                                AssemblyMemberKind.METHOD -> FusionCoreApiFindingType.METHOD_NOT_FOUND_ON_DECLARING_TYPE
-                                AssemblyMemberKind.FIELD -> FusionCoreApiFindingType.FIELD_NOT_FOUND_ON_DECLARING_TYPE
-                            },
-                            note = "参照先の型は見つかりましたが、同じ型に同名メンバーが定義されていません。継承メンバー・インターフェース実装・拡張メソッド・オーバーロードのシグネチャ照合は未対応です。実行不能の確定ではなくAPI不一致候補です。"
-                        )
+                    apiFindings += FusionCoreApiFinding(
+                        pluginFile = plugin.relativePath,
+                        assemblyName = targetAssembly,
+                        declaringType = member.declaringType,
+                        memberName = member.memberName,
+                        type = when (member.kind) {
+                            AssemblyMemberKind.METHOD -> FusionCoreApiFindingType.METHOD_NOT_FOUND_ON_DECLARING_TYPE
+                            AssemblyMemberKind.FIELD -> FusionCoreApiFindingType.FIELD_NOT_FOUND_ON_DECLARING_TYPE
+                        },
+                        note = "参照先の型は見つかりましたが、同じ型に同名メンバーが定義されていません。継承メンバー・インターフェース実装・拡張メソッドは完全には解決しないため、実行不能の確定ではなくAPI不一致候補です。"
+                    )
+                } else if (member.normalizedSignature != null && matchingTypes.all { it.apiSurfaceComplete }) {
+                    when (member.kind) {
+                        AssemblyMemberKind.METHOD -> {
+                            val candidates = methodCandidates.map { it.second }
+                            val signaturesComplete = candidates.isNotEmpty() && candidates.all {
+                                it.normalizedSignature != null
+                            }
+                            if (signaturesComplete) {
+                                val exactVisible = candidates.any {
+                                    it.normalizedSignature == member.normalizedSignature && it.externallyVisible
+                                }
+                                val exactNonVisible = candidates.any {
+                                    it.normalizedSignature == member.normalizedSignature && !it.externallyVisible
+                                }
+                                if (!exactVisible && exactNonVisible) {
+                                    apiFindings += FusionCoreApiFinding(
+                                        pluginFile = plugin.relativePath,
+                                        assemblyName = targetAssembly,
+                                        declaringType = member.declaringType,
+                                        memberName = member.memberName,
+                                        type = FusionCoreApiFindingType.METHOD_NOT_ACCESSIBLE,
+                                        note = "同名・同一シグネチャのメソッドは見つかりましたが、公開または派生型からアクセス可能な可視性ではありません。明示的インターフェース実装・継承解決は未対応なので要確認です。",
+                                        requestedSignature = member.normalizedSignature
+                                    )
+                                } else if (!exactVisible && !exactNonVisible) {
+                                    apiFindings += FusionCoreApiFinding(
+                                        pluginFile = plugin.relativePath,
+                                        assemblyName = targetAssembly,
+                                        declaringType = member.declaringType,
+                                        memberName = member.memberName,
+                                        type = FusionCoreApiFindingType.METHOD_SIGNATURE_MISMATCH,
+                                        note = "同名メソッドはありますが、読めた引数・戻り値・ジェネリック数・static/instance情報の署名が一致しません。オーバーロード候補を区別したAPI差分です。実行不能の確定ではありません。",
+                                        requestedSignature = member.normalizedSignature
+                                    )
+                                }
+                            }
+                        }
+                        AssemblyMemberKind.FIELD -> {
+                            val candidates = fieldCandidates.map { it.second }
+                            val signaturesComplete = candidates.isNotEmpty() && candidates.all {
+                                it.normalizedSignature != null
+                            }
+                            if (signaturesComplete) {
+                                val exactVisible = candidates.any {
+                                    it.normalizedSignature == member.normalizedSignature && it.externallyVisible
+                                }
+                                val exactNonVisible = candidates.any {
+                                    it.normalizedSignature == member.normalizedSignature && !it.externallyVisible
+                                }
+                                if (!exactVisible && exactNonVisible) {
+                                    apiFindings += FusionCoreApiFinding(
+                                        pluginFile = plugin.relativePath,
+                                        assemblyName = targetAssembly,
+                                        declaringType = member.declaringType,
+                                        memberName = member.memberName,
+                                        type = FusionCoreApiFindingType.FIELD_NOT_ACCESSIBLE,
+                                        note = "同名・同一シグネチャのフィールドは見つかりましたが、公開または派生型からアクセス可能な可視性ではありません。要確認です。",
+                                        requestedSignature = member.normalizedSignature
+                                    )
+                                } else if (!exactVisible && !exactNonVisible) {
+                                    apiFindings += FusionCoreApiFinding(
+                                        pluginFile = plugin.relativePath,
+                                        assemblyName = targetAssembly,
+                                        declaringType = member.declaringType,
+                                        memberName = member.memberName,
+                                        type = FusionCoreApiFindingType.FIELD_SIGNATURE_MISMATCH,
+                                        note = "同名フィールドはありますが、読めたフィールド型の署名が一致しません。実行不能の確定ではなくAPI差分候補です。",
+                                        requestedSignature = member.normalizedSignature
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
