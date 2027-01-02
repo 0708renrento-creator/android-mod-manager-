@@ -1,4 +1,4 @@
-# Among Us MOD Manager (Android) — Phase 34
+# Among Us MOD Manager (Android) — Phase 35
 
 Android 8.0 (API 26) or later. Kotlin, Jetpack Compose, Room, and Android Storage Access Framework.
 
@@ -425,3 +425,13 @@ The Phase 27 changes do not install or execute AUMOD files. AUMOD remains a vali
 - This inspection does not load or execute the DLL. It verifies the static entrypoint shape expected by BepInEx IL2CPP; runtime binding, game API availability, Chainloader loading, and gameplay still require a device run.
 - Keeps generic ZIP and standalone DLL installation paths unchanged. No Room schema or install-registry format change.
 - Debug build uses `jp.androidmodmanager.phase34` and `0.34.0-phase34`; prior phase packages remain side by side.
+
+
+### Phase 35 — Chainloader instantiation requirements are checked
+
+- Extends managed TypeDef and MethodDef evidence with CLR visibility and static-method flags.
+- AUMOD's entrypoint gate now requires a public concrete plugin class, a direct `BepInPlugin` attribute, the BepInEx Fusion IL2CPP `BasePlugin` inheritance chain, and a public parameterless instance constructor.
+- The constructor rule mirrors the IL2CPP Chainloader's `Activator.CreateInstance(type)` call. A plugin without an instantiable public parameterless constructor is rejected before copy/deployment.
+- The static check still does not load or execute the target assembly; it cannot prove native API binding, plugin Load execution, or gameplay behavior.
+- Adds regression coverage for missing constructors and metadata visibility/static flags. Existing generic ZIP and standalone DLL flows remain unchanged.
+- Debug build uses `jp.androidmodmanager.phase35` and `0.35.0-phase35`; prior phase apps remain side by side.
