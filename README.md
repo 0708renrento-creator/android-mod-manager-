@@ -297,3 +297,23 @@ A successful Chainloader log is not proof that every MOD feature works in-game. 
 - No Room schema migration and no changes to install registry formats. Debug builds use the separate `jp.androidmodmanager.phase24` application ID to preserve Phase 23 and older installations.
 
 **Phase 24 limitation:** the decoder is intentionally a bounded subset of ECMA-335, not a complete CLR binder. It does not yet resolve inherited members, explicit interface implementations, full TypeSpec substitution, function pointers, custom modifiers involving TypeSpec, type forwarders, generic constraints, exact assembly binding policy or Unity/IL2CPP runtime rules. A matching static signature is stronger evidence than a matching name, but only a FusionCore launch log and in-game test on the target device can confirm that the MOD actually works.
+
+
+## Phase 25 — SNR / FusionCore direct-launch readiness
+
+- Adds a dedicated diagnostic for an installed `SuperNewRoles.dll`, combining the actual plugin's target framework, P/Invoke method count, required FusionCore loader assemblies, dependency findings and signature-level API findings.
+- Reads the ECMA-335 MethodDef `PinvokeImpl` flag without executing the DLL. A zero count is shown as one Android safety-test condition, not as a complete safety approval.
+- Reports the presence of `BepInEx.Unity.IL2CPP`, `BepInEx.Core`, `0Harmony` and `Il2CppInterop.Runtime` in the selected FusionCore runtime folders.
+- Keeps the existing static API / dependency checks attached to SNR's own plugin path, rather than mixing unrelated MOD warnings into the SNR readiness summary.
+- Does not auto-block installation. Unsupported or incomplete scans remain Unknown and are not treated as passes.
+- No Room schema migration or ownership-index format change. Debug builds use the distinct `jp.androidmodmanager.phase25` application ID.
+
+### SNR / FusionCore upstream inspection (2027-01-02)
+
+The latest SNR release at the inspection date is `3.3.1.0` (published 2027-01-01 UTC), from commit `d0257638082b8aaa0d91c5efa34c45ae60f111ea`. Its project targets `.NET 6.0`, and its source contains Android-specific runtime branches, Android AssetBundle selection, and a test that asserts the plugin assembly has no P/Invoke methods. Its build references Among Us / BepInEx core and interop DLLs supplied from external `$(AmongUs)` or `$(Build)` folders.
+
+FusionCore's inspected source identifies a `.NET 10.0` CoreCLR runtime and the custom BepInEx Fusion fork. Its native bootstrap invokes `BepInEx.Unity.IL2CPP.FusionCoreEntrypoint.Start`. The BepInEx Fusion Core project targets `netstandard2.0` and references HarmonyX `2.10.2`, MonoMod.RuntimeDetour `25.4.0-alpha.dev`, and MonoMod.Utils `25.0.15-alpha.dev`.
+
+**Conclusion:** Android-specific SNR source exists, but that does not prove that a particular SNR release DLL can load on FusionCore. The `.NET 6.0` target alone is not a reason to declare it incompatible with a `.NET 10.0` runtime. Actual compatibility depends on the exact BepInEx / IL2CPP / Unity API references and runtime binding. Phase 25 adds the checks to compare those references against the selected device's actual FusionCore folders; only a device launch, BepInEx Chainloader log and in-game test can confirm operation.
+
+Full notes: [docs/Phase25_SNR_FusionCore_Analysis_JA.md](docs/Phase25_SNR_FusionCore_Analysis_JA.md).
